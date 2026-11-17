@@ -332,7 +332,7 @@
 	NSArray *paths = self.fullWatchPaths;
 	NSNotificationCenter *wsNotif = [[NSWorkspace sharedWorkspace] notificationCenter];
 	for (NSString *path in paths) {
-	[[QSVoyeur sharedInstance] addPath:path notifyingAbout:NOTE_DELETE | NOTE_WRITE | NOTE_RENAME];
+	[[QSVoyeur sharedInstance] addPath:path notifyingAbout:QSVoyeurEventDelete | QSVoyeurEventWrite | QSVoyeurEventRename];
 #ifdef DEBUG
 	 NSLog(@"Watching Path %@", path);
 #endif
@@ -344,9 +344,9 @@
 #ifdef DEBIG
 		NSLog(@"Watching Path %@", p);
 #endif
-		[wsNotif addObserver:self selector:@selector(invalidateIndex:) name:VDKQueueWriteNotification object:p];
-        [wsNotif addObserver:self selector:@selector(invalidateIndex:) name:VDKQueueDeleteNotification object:p];
-        [wsNotif addObserver:self selector:@selector(invalidateIndex:) name:VDKQueueRenameNotification object:p];
+		[wsNotif addObserver:self selector:@selector(invalidateIndex:) name:QSVoyeurWriteNotification object:p];
+        [wsNotif addObserver:self selector:@selector(invalidateIndex:) name:QSVoyeurDeleteNotification object:p];
+        [wsNotif addObserver:self selector:@selector(invalidateIndex:) name:QSVoyeurRenameNotification object:p];
 
 	}
 }
@@ -363,9 +363,9 @@
 	[wsNotif removeObserver:self];
 	for (NSString *p in self.sourceSettings[kQSWatchPaths]) {
 		[[QSVoyeur sharedInstance] removePath:p];
-		[wsNotif removeObserver:self name:VDKQueueWriteNotification object:p];
-        [wsNotif removeObserver:self name:VDKQueueDeleteNotification object:p];
-        [wsNotif removeObserver:self name:VDKQueueRenameNotification object:p];
+		[wsNotif removeObserver:self name:QSVoyeurWriteNotification object:p];
+        [wsNotif removeObserver:self name:QSVoyeurDeleteNotification object:p];
+        [wsNotif removeObserver:self name:QSVoyeurRenameNotification object:p];
 
 	}
 }

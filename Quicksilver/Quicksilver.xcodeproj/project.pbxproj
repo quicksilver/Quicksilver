@@ -49,6 +49,7 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		5920DE4DA863F989D28AA984 /* QSVoyeurTests.m in Sources */ = {isa = PBXBuildFile; fileRef = DA81D1523EAFAB349C55A0BC /* QSVoyeurTests.m */; };
 		A5F081C3EECB6A646045406E /* QSFileWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1533A948B1FE86FAEDE90ED3 /* QSFileWatcherTests.swift */; };
 		A6789F595F74DC4B53C8B7A3 /* QSFileWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E82FE9D6B2A5EA354F8112E /* QSFileWatcher.swift */; };
 		6E6C483035813C14D89D483B /* QSFSEventsWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B59059A40FE98E29A741D03 /* QSFSEventsWatcherTests.swift */; };
@@ -331,8 +332,6 @@
 		CD13225527D301360005EDB1 /* QSDonationController.m in Sources */ = {isa = PBXBuildFile; fileRef = CD13225327D301360005EDB1 /* QSDonationController.m */; };
 		CD14B79018D06604000FE86A /* QSThreadSafeMutableDictionary.h in Headers */ = {isa = PBXBuildFile; fileRef = CD14B78C18D065F5000FE86A /* QSThreadSafeMutableDictionary.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		CD14B79118D06609000FE86A /* QSThreadSafeMutableDictionary.m in Sources */ = {isa = PBXBuildFile; fileRef = CD14B78D18D065F5000FE86A /* QSThreadSafeMutableDictionary.m */; };
-		CD1B17D9158A573000E4A030 /* VDKQueue.m in Sources */ = {isa = PBXBuildFile; fileRef = CDE1E661158A4D0900355A9F /* VDKQueue.m */; };
-		CD1B17DA158A573200E4A030 /* VDKQueue.h in Headers */ = {isa = PBXBuildFile; fileRef = CDE1E660158A4D0900355A9F /* VDKQueue.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		CD23537C28054FBB00DDEA0A /* HTMLParser.m in Sources */ = {isa = PBXBuildFile; fileRef = CD23535228054FBA00DDEA0A /* HTMLParser.m */; };
 		CD23537D28054FBB00DDEA0A /* HTMLTextNode.m in Sources */ = {isa = PBXBuildFile; fileRef = CD23535328054FBA00DDEA0A /* HTMLTextNode.m */; };
 		CD23537E28054FBB00DDEA0A /* HTMLEntities.m in Sources */ = {isa = PBXBuildFile; fileRef = CD23535528054FBA00DDEA0A /* HTMLEntities.m */; };
@@ -1083,6 +1082,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		DA81D1523EAFAB349C55A0BC /* QSVoyeurTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QSVoyeurTests.m; sourceTree = "<group>"; };
 		1533A948B1FE86FAEDE90ED3 /* QSFileWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFileWatcherTests.swift; sourceTree = "<group>"; };
 		2E82FE9D6B2A5EA354F8112E /* QSFileWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFileWatcher.swift; sourceTree = "<group>"; };
 		2B59059A40FE98E29A741D03 /* QSFSEventsWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFSEventsWatcherTests.swift; sourceTree = "<group>"; };
@@ -1880,8 +1880,6 @@
 		CDDB44E51518C78F00800B66 /* QSCrashReporterWindowController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = QSCrashReporterWindowController.h; sourceTree = "<group>"; usesTabs = 1; };
 		CDDB44E61518C78F00800B66 /* QSCrashReporterWindowController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = QSCrashReporterWindowController.m; sourceTree = "<group>"; usesTabs = 1; };
 		CDDB44ED1518ED3800800B66 /* CrashReporterText.html */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.html; path = CrashReporterText.html; sourceTree = "<group>"; };
-		CDE1E660158A4D0900355A9F /* VDKQueue.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = VDKQueue.h; path = VDKQueue/VDKQueue.h; sourceTree = "<group>"; };
-		CDE1E661158A4D0900355A9F /* VDKQueue.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = VDKQueue.m; path = VDKQueue/VDKQueue.m; sourceTree = "<group>"; };
 		CDE6C623157E39AE006E66BD /* QSFoundation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = QSFoundation.h; sourceTree = "<group>"; usesTabs = 1; };
 		CDEA57F316C551CB00B3897A /* ca-ES */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ca-ES"; path = "ca-ES.lproj/QSAdvancedPrefPane.strings"; sourceTree = "<group>"; };
 		CDEA57F416C551CB00B3897A /* ca-ES */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ca-ES"; path = "ca-ES.lproj/QSActionsPrefPane.strings"; sourceTree = "<group>"; };
@@ -2822,6 +2820,7 @@
 		666E46011502264C0034E60A /* QSCoreTests */ = {
 			isa = PBXGroup;
 			children = (
+				DA81D1523EAFAB349C55A0BC /* QSVoyeurTests.m */,
 				1533A948B1FE86FAEDE90ED3 /* QSFileWatcherTests.swift */,
 				2B59059A40FE98E29A741D03 /* QSFSEventsWatcherTests.swift */,
 				CD9BEDAB1936CC3D003D4B7E /* Resources */,
@@ -3129,15 +3128,6 @@
 			name = "Count Badges";
 			sourceTree = "<group>";
 		};
-		CDE1E65F158A4CFD00355A9F /* VDKQueue */ = {
-			isa = PBXGroup;
-			children = (
-				CDE1E660158A4D0900355A9F /* VDKQueue.h */,
-				CDE1E661158A4D0900355A9F /* VDKQueue.m */,
-			);
-			name = VDKQueue;
-			sourceTree = "<group>";
-		};
 		D413172B15DEE5D90021479B /* LaunchAtLoginController */ = {
 			isa = PBXGroup;
 			children = (
@@ -3311,7 +3301,6 @@
 				CDA5253416AED83900D2017F /* DisableSubviews */,
 				CDC10E6D16221459005FA734 /* Sparkle */,
 				D413172B15DEE5D90021479B /* LaunchAtLoginController */,
-				CDE1E65F158A4CFD00355A9F /* VDKQueue */,
 				4DFE7D9E0E081A30000B9AA3 /* NSImageQuickLook */,
 				E1E3CB8F0653BE030026BAF2 /* NSButton-NTExtensions.h */,
 				E1E3CB900653BE030026BAF2 /* NSButton-NTExtensions.m */,
@@ -3965,7 +3954,6 @@
 				7FB37EB4080997EF00A2B2B4 /* QSURLDownloadWrapper.h in Headers */,
 				E1E5FC3907B20DD20044D6EF /* QSVoyeur.h in Headers */,
 				D493990D1350078E00B908C6 /* QSDownloads.h in Headers */,
-				CD1B17DA158A573200E4A030 /* VDKQueue.h in Headers */,
 				D413172F15DEE5D90021479B /* LaunchAtLoginController.h in Headers */,
 				CD39DE6016B43FC40087B09E /* (null) in Headers */,
 				CD65B12916FA1BD000932A9C /* QSPluginUpdaterWindowController.h in Headers */,
@@ -4981,6 +4969,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5920DE4DA863F989D28AA984 /* QSVoyeurTests.m in Sources */,
 				A5F081C3EECB6A646045406E /* QSFileWatcherTests.swift in Sources */,
 				6E6C483035813C14D89D483B /* QSFSEventsWatcherTests.swift in Sources */,
 				6008C51F2AAF433900512CB2 /* QSPathsTests.m in Sources */,
@@ -5117,7 +5106,6 @@
 				E1E5FC3A07B20DD20044D6EF /* QSVoyeur.m in Sources */,
 				604EAB052CDE5B1E005B3451 /* QSSwiftObj.swift in Sources */,
 				D493990E1350078E00B908C6 /* QSDownloads.m in Sources */,
-				CD1B17D9158A573000E4A030 /* VDKQueue.m in Sources */,
 				D413173015DEE5D90021479B /* LaunchAtLoginController.m in Sources */,
 				CD65B12A16FA1BD000932A9C /* QSPluginUpdaterWindowController.m in Sources */,
 			);
