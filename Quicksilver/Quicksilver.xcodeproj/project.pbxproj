@@ -49,6 +49,10 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		A5F081C3EECB6A646045406E /* QSFileWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1533A948B1FE86FAEDE90ED3 /* QSFileWatcherTests.swift */; };
+		A6789F595F74DC4B53C8B7A3 /* QSFileWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E82FE9D6B2A5EA354F8112E /* QSFileWatcher.swift */; };
+		6E6C483035813C14D89D483B /* QSFSEventsWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B59059A40FE98E29A741D03 /* QSFSEventsWatcherTests.swift */; };
+		9292ABE24611E7C064EEFACF /* QSFSEventsWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20FCAC25C899C9AAD491B91F /* QSFSEventsWatcher.swift */; };
 		0D15B5B82817EE7000CD72C5 /* QSScreenshots.h in Headers */ = {isa = PBXBuildFile; fileRef = 0D15B5B72817EE7000CD72C5 /* QSScreenshots.h */; };
 		0D15B5C12817EE7B00CD72C5 /* QSScreenshots.m in Sources */ = {isa = PBXBuildFile; fileRef = 0D15B5C02817EE7B00CD72C5 /* QSScreenshots.m */; };
 		2E34EDA0134C9ED9005E66A1 /* NSButton-NTExtensions.h in Headers */ = {isa = PBXBuildFile; fileRef = E1E3CB8F0653BE030026BAF2 /* NSButton-NTExtensions.h */; settings = {ATTRIBUTES = (Public, ); }; };
@@ -1079,6 +1083,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1533A948B1FE86FAEDE90ED3 /* QSFileWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFileWatcherTests.swift; sourceTree = "<group>"; };
+		2E82FE9D6B2A5EA354F8112E /* QSFileWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFileWatcher.swift; sourceTree = "<group>"; };
+		2B59059A40FE98E29A741D03 /* QSFSEventsWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFSEventsWatcherTests.swift; sourceTree = "<group>"; };
+		20FCAC25C899C9AAD491B91F /* QSFSEventsWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSFSEventsWatcher.swift; sourceTree = "<group>"; };
 		0D15B5B72817EE7000CD72C5 /* QSScreenshots.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = QSScreenshots.h; sourceTree = "<group>"; };
 		0D15B5C02817EE7B00CD72C5 /* QSScreenshots.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = QSScreenshots.m; sourceTree = "<group>"; };
 		1011467D14BEA45B000E7177 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -2814,6 +2822,8 @@
 		666E46011502264C0034E60A /* QSCoreTests */ = {
 			isa = PBXGroup;
 			children = (
+				1533A948B1FE86FAEDE90ED3 /* QSFileWatcherTests.swift */,
+				2B59059A40FE98E29A741D03 /* QSFSEventsWatcherTests.swift */,
 				CD9BEDAB1936CC3D003D4B7E /* Resources */,
 				D42A065716E1381F00BFD9C8 /* TestQSObject.m */,
 				CD9BEDB21936CCB9003D4B7E /* QSFileObjectTests.m */,
@@ -3590,6 +3600,8 @@
 		E1E5FB6407B20DD10044D6EF /* Code-QuickStepCore */ = {
 			isa = PBXGroup;
 			children = (
+				2E82FE9D6B2A5EA354F8112E /* QSFileWatcher.swift */,
+				20FCAC25C899C9AAD491B91F /* QSFSEventsWatcher.swift */,
 				CDDB44E51518C78F00800B66 /* QSCrashReporterWindowController.h */,
 				CDDB44E61518C78F00800B66 /* QSCrashReporterWindowController.m */,
 				E1E5FB6507B20DD10044D6EF /* NSString_Purification.h */,
@@ -4969,6 +4981,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A5F081C3EECB6A646045406E /* QSFileWatcherTests.swift in Sources */,
+				6E6C483035813C14D89D483B /* QSFSEventsWatcherTests.swift in Sources */,
 				6008C51F2AAF433900512CB2 /* QSPathsTests.m in Sources */,
 				CD943C3F2D63329300DB5C9A /* QSLibTests.m in Sources */,
 				CD9BEDB31936CCB9003D4B7E /* QSFileObjectTests.m in Sources */,
@@ -5043,6 +5057,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A6789F595F74DC4B53C8B7A3 /* QSFileWatcher.swift in Sources */,
+				9292ABE24611E7C064EEFACF /* QSFSEventsWatcher.swift in Sources */,
 				E1E5FBD307B20DD20044D6EF /* NSString_Purification.m in Sources */,
 				E1E5FBD507B20DD20044D6EF /* QSAction.m in Sources */,
 				E1E5FBD707B20DD20044D6EF /* QSActionProvider.m in Sources */,
