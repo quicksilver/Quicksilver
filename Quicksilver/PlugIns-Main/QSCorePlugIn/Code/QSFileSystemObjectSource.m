@@ -291,7 +291,7 @@
 - (BOOL)indexIsValidFromDate:(NSDate *)indexDate forEntry:(QSCatalogEntry *)theEntry {
 	NSMutableDictionary *settings = theEntry.sourceSettings;
 
-    if (theEntry.watchTarget) {
+    if (theEntry.watchTarget && ![[QSVoyeur sharedInstance] isDegraded]) {
         // no need to scan - this entry is updated automatically
         return YES;
     }

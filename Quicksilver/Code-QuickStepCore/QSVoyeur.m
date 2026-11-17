@@ -74,6 +74,10 @@ id QSVoy;
 	return self.watcher.numberOfWatchedPaths;
 }
 
+- (BOOL)isDegraded {
+	return self.watcher.isDegraded;
+}
+
 - (void)fileWatcher:(QSFileWatcher *)watcher didReceiveEvents:(uint32_t)events forPath:(NSString *)path {
 	NSString *registered = nil;
 	@synchronized (self.registeredPaths) {

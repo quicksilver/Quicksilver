@@ -31,5 +31,8 @@ extern NSString *const QSVoyeurAttributeChangeNotification;
 - (void)removePath:(NSString *)path;
 - (void)removeAllPaths;
 - (NSUInteger)numberOfWatchedPaths;
+/// YES while the file system watcher could not start, so watched paths may be missing notifications.
+/// Code that skips work because a path is watched should not skip it while this is YES.
+- (BOOL)isDegraded;
 
 @end
