@@ -43,6 +43,7 @@ final class QSFSEventsWatcher {
         var maximumRootCount = 1024
         /// Starts a stream. Tests replace this to simulate a failure.
         var startStream: (FSEventStreamRef) -> Bool = { FSEventStreamStart($0) }
+        var currentEventID: () -> FSEventStreamEventId = { FSEventsGetCurrentEventId() }
     }
 
     weak var delegate: QSFSEventsWatcherDelegate?
@@ -52,12 +53,56 @@ final class QSFSEventsWatcher {
     private let eventQueueKey = DispatchSpecificKey<Void>()
 
     // These are only touched on `eventQueue`.
+    private let mutationLock = NSLock()
+    private var acceptedPaths = Set<String>() // mutationLock; preserves submission order and replay boundary.
     private var index = PathIndex()
     private var stream: FSEventStreamRef?
     private var activeRoots: [String] = []
     private var pendingRebuild: DispatchWorkItem?
     /// The FSEvents event ID at the time of the oldest path change that the stream does not cover yet.
     private var uncoveredSince: FSEventStreamEventId?
+    private enum CoverageTarget {
+        case paths([String])
+        case subscription(UUID)
+    }
+    private struct Coverage {
+        let target: CoverageTarget
+        let progress: Progress
+        let completion: (Bool) -> Void
+    }
+    private var coverage: [Coverage] = []
+    private struct Subscription {
+        let root: String
+        var canonical: String
+        let progress: Progress
+        let handler: (String, FSEventStreamEventFlags) -> Void
+    }
+    private var subscriptions: [UUID: Subscription] = [:]
+
+    /// Independent subscription identity; cancellation never removes a legacy or sibling registration.
+    func subscribe(path: String, handler: @escaping (String, FSEventStreamEventFlags) -> Void,
+                   completion: @escaping (Bool) -> Void) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
+        let identifier = UUID()
+        progress.cancellationHandler = { [weak self] in
+            self?.eventQueue.async { [weak self] in
+                guard let self = self else { return }
+                self.subscriptions.removeValue(forKey: identifier)
+                self.coverage.removeAll { $0.progress.isCancelled }
+                self.scheduleRebuild(after: self.configuration.rebuildDelay)
+            }
+        }
+        let cursor = path.isEmpty ? 0 : configuration.currentEventID()
+        eventQueue.async { [weak self] in
+            guard let self = self, !progress.isCancelled, !path.isEmpty else { return }
+            self.subscriptions[identifier] = Subscription(root: path, canonical: Self.canonicalPath(path), progress: progress, handler: handler)
+            self.coverage.append(Coverage(target: .subscription(identifier), progress: progress, completion: completion))
+            self.uncoveredSince = self.uncoveredSince ?? cursor
+            self.scheduleRebuild(after: self.configuration.rebuildDelay)
+            self.completeCoverage()
+        }
+        return progress
+    }
 
     private let degradedLock = NSLock()
     private var degraded = false
@@ -86,43 +131,87 @@ final class QSFSEventsWatcher {
 
     // MARK: - Watched paths
 
-    /// Adding a path that is already watched does nothing.
-    func addPath(_ path: String) {
-        guard !path.isEmpty else {
-            return
-        }
-        changePaths { index in
-            index.insert(original: path, canonical: Self.canonicalPath(path))
+    func addPath(_ path: String) { addPaths([path]) }
+
+    func addPaths(_ paths: [String], progress: Progress? = nil, completion: ((Bool) -> Void)? = nil) {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        let additions = Set(paths.compactMap { original -> String? in
+            guard !original.isEmpty else { return nil }
+            var path = original
+            path.makeContiguousUTF8()
+            return acceptedPaths.contains(path) ? nil : path
+        })
+        acceptedPaths.formUnion(additions)
+        // Capture acceptance before returning, so immediate legacy changes can be replayed.
+        // Catalog sessions submit these batches on their preparation worker, never main.
+        let cursor = additions.isEmpty ? nil : configuration.currentEventID()
+        eventQueue.async { [weak self] in
+            guard let self = self else { return }
+            if let cursor = cursor {
+                for path in additions {
+                    self.index.insert(original: path, canonical: Self.canonicalPath(path))
+                }
+                self.uncoveredSince = self.uncoveredSince ?? cursor
+                self.scheduleRebuild(after: self.configuration.rebuildDelay)
+            }
+            if let progress = progress, let completion = completion {
+                self.coverage.append(Coverage(target: .paths(paths), progress: progress, completion: completion))
+            }
+            self.completeCoverage()
         }
     }
 
-    func removePath(_ path: String) {
-        changePaths { index in
-            index.remove(original: path)
+    func removePath(_ path: String) { removePaths([path]) }
+
+    func removePaths(_ paths: [String]) {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        let removals = Set(paths.filter { acceptedPaths.contains($0) })
+        guard !removals.isEmpty else { return }
+        acceptedPaths.subtract(removals)
+        let cursor = configuration.currentEventID()
+        eventQueue.async { [weak self] in
+            guard let self = self else { return }
+            for path in removals { self.index.remove(original: path) }
+            self.uncoveredSince = self.uncoveredSince ?? cursor
+            self.scheduleRebuild(after: self.configuration.rebuildDelay)
         }
     }
 
     func removeAllPaths() {
-        changePaths { index in
-            index = PathIndex()
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        guard !acceptedPaths.isEmpty else { return }
+        acceptedPaths.removeAll()
+        let cursor = configuration.currentEventID()
+        eventQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.uncoveredSince = self.uncoveredSince ?? cursor
+            self.index = PathIndex()
+            self.scheduleRebuild(after: self.configuration.rebuildDelay)
         }
     }
 
-    /// Applies `change` to the routing index straight away, in call order, and schedules a new stream.
-    private func changePaths(_ change: @escaping (inout PathIndex) -> Void) {
-        // Read now, on the caller's thread, so the new stream replays everything from this moment.
-        let eventId = FSEventsGetCurrentEventId()
-
-        eventQueue.async { [weak self] in
-            guard let self = self else {
-                return
+    private func completeCoverage() {
+        let roots = Set(activeRoots)
+        coverage.removeAll { request in
+            if request.progress.isCancelled { return true }
+            let covered: Bool
+            switch request.target {
+            case .paths(let paths):
+                covered = paths.allSatisfy { path in
+                    guard let canonical = index.canonical(for: path) else { return false }
+                    return Self.isCovered(canonical, by: roots)
+                }
+            case .subscription(let identifier):
+                covered = subscriptions[identifier].map { Self.isCovered($0.canonical, by: roots) } ?? false
             }
-
-            change(&self.index)
-            if self.uncoveredSince == nil {
-                self.uncoveredSince = eventId
+            guard covered else { return false }
+            configuration.deliveryQueue.async {
+                if !request.progress.isCancelled { request.completion(true) }
             }
-            self.scheduleRebuild(after: self.configuration.rebuildDelay)
+            return true
         }
     }
 
@@ -148,8 +237,13 @@ final class QSFSEventsWatcher {
         }
         index = refreshed
 
+        for identifier in Array(subscriptions.keys) {
+            if let subscription = subscriptions[identifier] {
+                subscriptions[identifier]?.canonical = Self.canonicalPath(subscription.root)
+            }
+        }
         let roots = Self.limitedRoots(
-            Self.effectiveRoots(for: index.canonicalPaths, isDirectory: Self.isDirectory),
+            Self.effectiveRoots(for: index.canonicalPaths + subscriptions.values.map { $0.canonical }, isDirectory: Self.isDirectory),
             limit: configuration.maximumRootCount
         )
         if roots.isEmpty {
@@ -161,10 +255,16 @@ final class QSFSEventsWatcher {
         if activeRoots == roots {
             uncoveredSince = nil
             setDegraded(false)
+            completeCoverage()
         } else {
             // The stream could not be started, and the previous one, if any, is still running.
             // Try again later. Any change to the watched paths before then also tries again.
             setDegraded(true)
+            for request in coverage where !request.progress.isCancelled {
+                configuration.deliveryQueue.async {
+                    if !request.progress.isCancelled { request.completion(false) }
+                }
+            }
             scheduleRebuild(after: configuration.retryDelay)
         }
     }
@@ -175,7 +275,7 @@ final class QSFSEventsWatcher {
         // being replaced need every event after the last one it delivered, because it may be holding
         // later ones back. Resuming from the earlier of the two misses nothing; events between the
         // two may be delivered twice.
-        var sinceWhen = uncoveredSince ?? FSEventsGetCurrentEventId()
+        var sinceWhen = uncoveredSince ?? configuration.currentEventID()
         if let stream = stream {
             sinceWhen = min(sinceWhen, FSEventStreamGetLatestEventId(stream))
         }
@@ -262,6 +362,14 @@ final class QSFSEventsWatcher {
     }
 
     private func receive(paths: [String], flags: UnsafeBufferPointer<FSEventStreamEventFlags>) {
+        for (eventPath, eventFlags) in zip(paths, flags) {
+            for subscription in subscriptions.values
+            where Self.recursiveMatch(eventPath: eventPath, flags: eventFlags, root: subscription.canonical) {
+                configuration.deliveryQueue.async {
+                    if !subscription.progress.isCancelled { subscription.handler(eventPath, eventFlags) }
+                }
+            }
+        }
         var merged: [String: FSEventStreamEventFlags] = [:]
         // FSEvents already reports real paths. Resolving them again would follow a symlink that is
         // itself the changed entry, and attribute the event to the link's target.
@@ -307,6 +415,19 @@ final class QSFSEventsWatcher {
             | kFSEventStreamEventFlagMount
             | kFSEventStreamEventFlagUnmount
     )
+
+    /// Recursive catalogs care about membership and visibility, not ordinary descendant content writes.
+    static func recursiveMatch(eventPath: String, flags: FSEventStreamEventFlags, root: String) -> Bool {
+        if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone) != 0 { return false }
+        if flags & rescanFlags != 0 {
+            return isAncestor(root, of: eventPath) || isAncestor(eventPath, of: root)
+        }
+        if isAncestor(eventPath, of: root) && flags & entryChangeFlags != 0 { return true }
+        guard isAncestor(root, of: eventPath) else { return false }
+        if eventPath == root { return true }
+        let metadata = FSEventStreamEventFlags(kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemFinderInfoMod | kFSEventStreamEventFlagItemXattrMod)
+        return flags & (entryChangeFlags | metadata) != 0
+    }
 
     /// The watched paths an event should be reported to, as original path -> flags to report.
     ///
@@ -369,6 +490,8 @@ final class QSFSEventsWatcher {
         var canonicalPaths: [String] {
             Array(byCanonical.keys)
         }
+
+        func canonical(for original: String) -> String? { canonicalByOriginal[original] }
 
         var originals: [String] {
             Array(canonicalByOriginal.keys)

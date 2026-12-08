@@ -471,3 +471,116 @@ final class QSFSEventsWatcherTests: XCTestCase {
         }
     }
 }
+
+extension QSFSEventsWatcherTests {
+    func testBulkMutationAcquiresOneCursorAndDuplicateAcquiresNone() {
+        let delivery = DispatchQueue(label: "coverage-test")
+        var count = 0
+        var configuration = QSFSEventsWatcher.Configuration()
+        configuration.deliveryQueue = delivery
+        configuration.currentEventID = { count += 1; return FSEventsGetCurrentEventId() }
+        let watcher = QSFSEventsWatcher(configuration: configuration)
+        let root = NSTemporaryDirectory() + UUID().uuidString
+        let paths = (0..<50_000).map { root + "/\($0)" }
+        let acceptedAt = Date()
+        let ready = expectation(description: "bulk paths covered")
+        watcher.addPaths(paths, progress: Progress(totalUnitCount: 1)) { if $0 { ready.fulfill() } }
+        let submittedAt = Date()
+        watcher.flushForTesting()
+        wait(for: [ready], timeout: 10)
+        print("Watch benchmark: paths=50000 submission_ms=\(submittedAt.timeIntervalSince(acceptedAt) * 1000) coverage_ms=\(Date().timeIntervalSince(acceptedAt) * 1000)")
+        XCTAssertEqual(count, 1)
+        watcher.addPaths(paths)
+        watcher.flushForTesting()
+        XCTAssertEqual(count, 1)
+        watcher.removePaths(paths)
+        watcher.flushForTesting()
+        XCTAssertEqual(count, 2)
+        watcher.removePaths(paths)
+        watcher.flushForTesting()
+        XCTAssertEqual(count, 2)
+    }
+
+    func testCoverageWaitsForSuccessfulStartAndSurvivesRetry() {
+        var allowStart = false
+        var configuration = QSFSEventsWatcher.Configuration()
+        configuration.deliveryQueue = DispatchQueue(label: "coverage-test")
+        configuration.startStream = { allowStart && FSEventStreamStart($0) }
+        let watcher = QSFSEventsWatcher(configuration: configuration)
+        let failed = expectation(description: "failed start")
+        let covered = expectation(description: "covered after retry")
+        let progress = Progress(totalUnitCount: 1)
+        watcher.addPaths([NSTemporaryDirectory()], progress: progress) { success in
+            if success { covered.fulfill() } else { failed.fulfill() }
+        }
+        watcher.flushForTesting()
+        wait(for: [failed], timeout: 5)
+        XCTAssertTrue(watcher.isDegraded)
+        allowStart = true
+        watcher.flushForTesting()
+        wait(for: [covered], timeout: 5)
+        XCTAssertFalse(watcher.isDegraded)
+    }
+}
+
+extension QSFSEventsWatcherTests {
+    func testCancellingRecursiveSubscriptionKeepsLegacyCoverageAtSameRoot() throws {
+        let root = try makeTemporaryDirectory()
+        var configuration = QSFSEventsWatcher.Configuration()
+        configuration.deliveryQueue = DispatchQueue(label: "independent-coverage-test")
+        let watcher = QSFSEventsWatcher(configuration: configuration)
+        let legacyReady = expectation(description: "legacy coverage ready")
+        let subscriptionReady = expectation(description: "recursive coverage ready")
+        let legacy = Progress(totalUnitCount: 1)
+        watcher.addPaths([root], progress: legacy) { if $0 { legacyReady.fulfill() } }
+        let subscription = watcher.subscribe(path: root, handler: { _, _ in }) {
+            if $0 { subscriptionReady.fulfill() }
+        }
+        watcher.flushForTesting()
+        wait(for: [legacyReady, subscriptionReady], timeout: 5)
+
+        subscription.cancel()
+        watcher.flushForTesting()
+        let stillCovered = expectation(description: "legacy coverage survives subscription cancellation")
+        watcher.addPaths([root], progress: Progress(totalUnitCount: 1)) {
+            if $0 { stillCovered.fulfill() }
+        }
+        watcher.flushForTesting()
+        wait(for: [stillCovered], timeout: 5)
+        XCTAssertFalse(legacy.isCancelled)
+        XCTAssertFalse(watcher.isDegraded)
+    }
+
+    func testRecursiveRoutingDistinguishesStructureContentAndHistory() {
+        let root = "/example/a"
+        XCTAssertTrue(QSFSEventsWatcher.recursiveMatch(eventPath: "/example", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved), root: root))
+        XCTAssertTrue(QSFSEventsWatcher.recursiveMatch(eventPath: root + "/new/sub/file", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated), root: root))
+        XCTAssertFalse(QSFSEventsWatcher.recursiveMatch(eventPath: root + "/file", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified), root: root))
+        XCTAssertFalse(QSFSEventsWatcher.recursiveMatch(eventPath: "/example/ab/file", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated), root: root))
+        XCTAssertFalse(QSFSEventsWatcher.recursiveMatch(eventPath: root, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone), root: root))
+        XCTAssertTrue(QSFSEventsWatcher.recursiveMatch(eventPath: "/example", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs), root: root))
+    }
+    func testCancellingOneRecursiveSubscriptionPreservesAnotherAtSameRoot() throws {
+        let root = NSTemporaryDirectory() + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        var configuration = QSFSEventsWatcher.Configuration()
+        configuration.deliveryQueue = DispatchQueue(label: "recursive-test")
+        let watcher = QSFSEventsWatcher(configuration: configuration)
+        let ready = expectation(description: "second subscription covered")
+        let event = expectation(description: "remaining subscription receives nested creation")
+        event.assertForOverFulfill = false
+        let first = watcher.subscribe(path: root, handler: { _, _ in }, completion: { _ in })
+        let second = watcher.subscribe(path: root, handler: { path, _ in
+            if path.hasSuffix("/child/file") { event.fulfill() }
+        }, completion: { if $0 { ready.fulfill() } })
+        defer { second.cancel() }
+        watcher.flushForTesting()
+        wait(for: [ready], timeout: 5)
+        first.cancel()
+        watcher.flushForTesting()
+        try FileManager.default.createDirectory(atPath: root + "/child", withIntermediateDirectories: true)
+        try Data().write(to: URL(fileURLWithPath: root + "/child/file"))
+        wait(for: [event], timeout: 5)
+    }
+}

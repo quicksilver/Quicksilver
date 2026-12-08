@@ -162,3 +162,47 @@
 }
 
 @end
+
+#import "QSCatalogEntry.h"
+@interface QSControlledScanEntry : QSCatalogEntry
+@property (copy) NSArray *(^scan)(void);
+@end
+@implementation QSControlledScanEntry
+- (BOOL)isEnabled { return YES; }
+- (BOOL)canBeIndexed { return NO; }
+- (NSArray *)scannedObjects { return self.scan(); }
+@end
+
+@interface QSWatchScanTests : XCTestCase
+@end
+@implementation QSWatchScanTests
+- (void)testHundredsOfInvalidationsDuringScanPreserveOneFollowup {
+    QSControlledScanEntry *entry = [[QSControlledScanEntry alloc] initWithDictionary:@{@"ID":NSUUID.UUID.UUIDString}];
+    XCTestExpectation *entered = [self expectationWithDescription:@"first scan entered"];
+    XCTestExpectation *fresh = [self expectationWithDescription:@"followup completed"];
+    dispatch_semaphore_t gate = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{ dispatch_semaphore_signal(gate); }];
+    __block NSUInteger scans = 0;
+    entry.scan = ^NSArray *{
+        scans++;
+        if (scans == 1) {
+            [entered fulfill];
+            XCTAssertEqual(dispatch_semaphore_wait(gate, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)), 0);
+        }
+        return @[];
+    };
+    [entry requestScanForToken:NSUUID.UUID completion:^(BOOL success) { XCTAssertTrue(success); [fresh fulfill]; }];
+    [self waitForExpectations:@[entered] timeout:5];
+    for (NSUInteger i = 0; i < 400; i++) [entry invalidateIndex:nil];
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fresh] timeout:5];
+    XCTAssertEqual(scans, 2u);
+}
+- (void)testFailedScanDoesNotReportSuccess {
+    QSControlledScanEntry *entry = [[QSControlledScanEntry alloc] initWithDictionary:@{@"ID":NSUUID.UUID.UUIDString}];
+    entry.scan = ^NSArray *{ return nil; };
+    XCTestExpectation *failed = [self expectationWithDescription:@"failed scan"];
+    [entry requestScanForToken:NSUUID.UUID completion:^(BOOL success) { XCTAssertFalse(success); [failed fulfill]; }];
+    [self waitForExpectations:@[failed] timeout:5];
+}
+@end

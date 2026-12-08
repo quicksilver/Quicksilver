@@ -56,30 +56,39 @@ public final class QSFileWatcher: NSObject, QSFSEventsWatcherDelegate {
 
     /// Like VDKQueue, adding a path that is already watched changes nothing, not even its events.
     public func addPath(_ path: String, notifyingAbout events: UInt32 = QSFileWatcher.allEvents) {
-        guard !path.isEmpty else {
-            return
-        }
-        // Strings that arrive from Objective-C hash and compare slowly. Convert once, here.
-        var path = path
-        path.makeContiguousUTF8()
-
-        // The backend is called with the lock held so that it sees changes in the same order as `masks`.
-        lock.lock()
-        defer { lock.unlock() }
-        guard masks[path] == nil else {
-            return
-        }
-        masks[path] = events
-        backend.addPath(path)
+        _ = addPaths([path], notifyingAbout: events, coverage: nil)
     }
 
-    public func removePath(_ path: String) {
+    /// Completion reports active coverage (or a failed start); cancellation suppresses later delivery.
+    @discardableResult
+    public func addPaths(_ paths: [String], notifyingAbout events: UInt32,
+                         coverage: ((Bool) -> Void)?) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
         lock.lock()
         defer { lock.unlock() }
-        guard masks.removeValue(forKey: path) != nil else {
-            return
+        for var path in paths where !path.isEmpty {
+            path.makeContiguousUTF8()
+            if masks[path] == nil {
+                masks[path] = events
+            }
         }
-        backend.removePath(path)
+        backend.addPaths(paths.filter { !$0.isEmpty }, progress: progress, completion: coverage)
+        return progress
+    }
+
+    public func removePath(_ path: String) { removePaths([path]) }
+
+    public func removePaths(_ paths: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        let removed = paths.filter { masks.removeValue(forKey: $0) != nil }
+        if !removed.isEmpty { backend.removePaths(removed) }
+    }
+
+    /// Root-scale recursive events for catalog subscribers, independent of legacy path masks.
+    public func subscribe(toPath path: String, handler: @escaping (String, UInt32) -> Void,
+                          coverage: @escaping (Bool) -> Void) -> Progress {
+        backend.subscribe(path: path, handler: handler, completion: coverage)
     }
 
     public func removeAllPaths() {

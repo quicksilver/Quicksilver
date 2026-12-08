@@ -28,7 +28,12 @@ extern NSString *const QSVoyeurAttributeChangeNotification;
 - (void)addPath:(NSString *)path;
 /// Watches `path` for `events`. Does nothing, not even change the events, if the path is already watched.
 - (void)addPath:(NSString *)path notifyingAbout:(QSVoyeurEvent)events;
+/// Bulk mutations preserve first-registration masks and NSString notification identity.
+- (NSProgress *)addPaths:(NSArray<NSString *> *)paths notifyingAbout:(QSVoyeurEvent)events coverage:(void (^)(BOOL covered))completion;
+- (void)removePaths:(NSArray<NSString *> *)paths;
 - (void)removePath:(NSString *)path;
+/// Recursive structural/visibility events. Each returned token owns only this subscription.
+- (NSProgress *)subscribeToPath:(NSString *)path handler:(void (^)(NSString *path, uint32_t flags))handler coverage:(void (^)(BOOL covered))completion;
 - (void)removeAllPaths;
 - (NSUInteger)numberOfWatchedPaths;
 /// YES while the file system watcher could not start, so watched paths may be missing notifications.

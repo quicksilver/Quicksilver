@@ -45,22 +45,29 @@ id QSVoy;
 }
 
 - (void)addPath:(NSString *)path notifyingAbout:(QSVoyeurEvent)events {
-	if (path.length == 0) return;
-	@synchronized (self.registeredPaths) {
-		// Like VDKQueue, the first registration of a path wins
-		if (!self.registeredPaths[path]) {
-			self.registeredPaths[path] = path;
-		}
-		[self.watcher addPath:path notifyingAbout:events];
-	}
+    [self addPaths:@[path ?: @""] notifyingAbout:events coverage:nil];
 }
 
-- (void)removePath:(NSString *)path {
-	if (path.length == 0) return;
-	@synchronized (self.registeredPaths) {
-		[self.registeredPaths removeObjectForKey:path];
-		[self.watcher removePath:path];
-	}
+- (NSProgress *)addPaths:(NSArray<NSString *> *)paths notifyingAbout:(QSVoyeurEvent)events coverage:(void (^)(BOOL))completion {
+    @synchronized (self.registeredPaths) {
+        for (NSString *path in paths) {
+            if (path.length && !self.registeredPaths[path]) self.registeredPaths[path] = path;
+        }
+        return [self.watcher addPaths:paths notifyingAbout:events coverage:completion];
+    }
+}
+
+- (void)removePath:(NSString *)path { [self removePaths:@[path ?: @""]]; }
+
+- (void)removePaths:(NSArray<NSString *> *)paths {
+    @synchronized (self.registeredPaths) {
+        [self.registeredPaths removeObjectsForKeys:paths];
+        [self.watcher removePaths:paths];
+    }
+}
+
+- (NSProgress *)subscribeToPath:(NSString *)path handler:(void (^)(NSString *, uint32_t))handler coverage:(void (^)(BOOL))completion {
+    return [self.watcher subscribeToPath:path handler:handler coverage:completion];
 }
 
 - (void)removeAllPaths {
