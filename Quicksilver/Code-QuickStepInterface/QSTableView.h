@@ -6,6 +6,7 @@
 @protocol QSTableViewDelegate <NSTableViewDelegate>
 
 @optional
+- (BOOL)tableView:(QSTableView *)tableView shouldTrackMouseDown:(NSEvent *)event;
 - (BOOL)tableView:(QSTableView *)aTableView shouldDrawRow:(NSInteger)rowIndex inClipRect:(NSRect)clipRect;
 - (BOOL)tableView:(QSTableView *)aTableView rowIsSeparator:(NSInteger)rowIndex;
 - (NSMenu *)tableView:(QSTableView*)tableView menuForTableColumn:(NSTableColumn *)column row:(NSInteger)row;

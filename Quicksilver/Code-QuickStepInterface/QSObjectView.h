@@ -38,6 +38,9 @@ typedef enum {
 	
 	QSObject *previousObjectValue;
 }
+- (void)copy:(id)sender;
+- (void)cut:(id)sender;
+
 - (QSObject *)draggedObject;
 - (void)setDraggedObject:(QSObject *)newDraggedObject;
 

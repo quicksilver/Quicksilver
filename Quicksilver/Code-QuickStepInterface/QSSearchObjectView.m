@@ -1,7 +1,9 @@
 #import "QSPreferenceKeys.h"
 #import "QSSearchObjectView.h"
 #import "QSLibrarian.h"
+#import "QSObjectRanker.h"
 #import "QSResultController.h"
+#import "QSTableView.h"
 #import "QSInterfaceController.h"
 #import "QSFSBrowserMediator.h"
 #import "QSMnemonics.h"
@@ -45,6 +47,63 @@ typedef NS_ENUM(NSUInteger, QSSearchSpaceBarBehavior) {
 };
 
 NSMutableDictionary *bindingsDict = nil;
+
+// The main thread owns scheduling and result state. The worker reads only captured
+// inputs and the thread-safe cancellation flag on its operation.
+static NSUInteger QSNextSearchGeneration(void) {
+    static NSUInteger nextGeneration;
+    return ++nextGeneration;
+}
+static dispatch_queue_t QSInteractiveSearchQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.blacktree.Quicksilver.interactive-search",
+                                     dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    return queue;
+}
+@interface QSSearchObjectView ()
+@property (nonatomic, readwrite) NSUInteger interactiveSearchGeneration;
+@property (nonatomic, readwrite) BOOL interactiveSearchPending;
+@property (nonatomic, readwrite) BOOL interactiveResultsStale;
+@property (nonatomic) NSUInteger catalogResultsRevision;
+@property (nonatomic) BOOL submissionReady;
+@property (nonatomic, strong) NSOperation *activeSearch;
+@property (nonatomic) NSUInteger activeGeneration;
+@property (nonatomic) BOOL isPublishingSearchResults;
+@property (nonatomic) NSUInteger prefixRevision;
+@property (nonatomic) NSUInteger retriedGeneration;
+@property (nonatomic, copy) NSString *statusBeforeSearch;
+@property (nonatomic, copy) NSString *publishedPrefix;
+@property (nonatomic, strong) NSMutableArray<dispatch_block_t> *searchIntents;
+@property (nonatomic) BOOL hasExecutionIntent;
+@property (nonatomic, strong) NSMutableArray<void (^)(NSResponder *)> *transitionInput;
+@property (nonatomic) BOOL hasReplayFlags;
+@property (nonatomic) NSEventModifierFlags replayFlags;
+- (BOOL)usesInteractiveSearch;
+- (NSUInteger)interactiveCatalogRevision;
+- (NSMutableArray *)rankInteractiveQuery:(NSString *)query inSet:(NSArray *)candidates operation:(NSOperation *)operation;
+- (void)startReadySearch;
+- (void)prepareForInputAtTime:(NSTimeInterval)timestamp;
+- (void)publishMatches:(NSMutableArray *)matches query:(NSString *)query candidates:(NSArray *)candidates
+              selection:(NSUInteger)row generation:(NSUInteger)generation;
+
+- (NSEventModifierFlags)commandModifierFlags;
+- (BOOL)deferPaneTransitionBackwards:(BOOL)backwards shiftedText:(NSString *)shiftedText;
+@end
+
+static NSUInteger QSSearchRowForMatch(NSArray *rows, id match, NSOperation *operation) {
+    if (!match) return NSNotFound;
+    id object = [match isKindOfClass:QSRankedObject.class] ? [match object] : match;
+    for (NSUInteger row = 0; row < rows.count; row++) {
+        if (!(row % 256) && operation.cancelled) break;
+        id candidate = rows[row];
+        if ([candidate isKindOfClass:QSRankedObject.class]) candidate = [candidate object];
+        if (candidate == object) return row;
+    }
+    return NSNotFound;
+}
 
 @implementation QSSearchObjectView
 
@@ -119,6 +178,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)dealloc {
+    [_activeSearch cancel];
 	[self unbind:@"highlightColor"];
     [self unbind:@"textColor"];
     [self unbind:@"backgroundColor"];
@@ -130,30 +190,35 @@ NSMutableDictionary *bindingsDict = nil;
 - (IBAction)assignMnemonic:(id)sender {}
 
 - (IBAction)defineMnemonicImmediately:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self defineMnemonicImmediately:sender]; }]) return;
 	if ([self matchedString])
 		[[QSMnemonics sharedInstance] addAbbrevMnemonic:[self matchedString] forObject:[self objectValue] immediately:YES];
 	[self rescoreSelectedItem];
 }
 
 - (IBAction)promoteAction:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self promoteAction:sender]; }]) return;
 	[QSExec orderActions:[NSArray arrayWithObject:[self objectValue]] aboveActions:[self resultArray]];
 	[self rescoreSelectedItem];
 }
 
 
 - (IBAction)defineMnemonic:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self defineMnemonic:sender]; }]) return;
 	if ([self matchedString])
 		[[QSMnemonics sharedInstance] addAbbrevMnemonic:[self matchedString] forObject:[self objectValue]];
 	[self rescoreSelectedItem];
 }
 
 - (IBAction)removeImpliedMnemonic:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self removeImpliedMnemonic:sender]; }]) return;
 	if ([self matchedString])
 		[[QSMnemonics sharedInstance] removeObjectMnemonic:[self matchedString] forID:[[self objectValue] identifier]];
 	[self rescoreSelectedItem];
 }
 
 - (IBAction)removeMnemonic:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self removeMnemonic:sender]; }]) return;
 	if ([self matchedString]) {
 		[[QSMnemonics sharedInstance] removeAbbrevMnemonic:[self matchedString] forID:[[self objectValue] identifier]];
 		[self rescoreSelectedItem];
@@ -161,6 +226,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (IBAction)clearMnemonics:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self clearMnemonics:sender]; }]) return;
 	[self removeImpliedMnemonic:sender];
 	[self removeMnemonic:sender];
 }
@@ -271,11 +337,21 @@ NSMutableDictionary *bindingsDict = nil;
 	}
 }
 
+- (void)setSourceArray:(NSArray *)sourceArray {
+    if (_sourceArray != sourceArray) [self invalidateInteractiveSearch];
+    _sourceArray = [sourceArray copy];
+}
+
 - (NSArray *)resultArray {
 	return _resultArray;
 }
 
 - (void)setResultArray:(NSMutableArray *)newResultArray {
+    if (!self.isPublishingSearchResults) {
+        if (self.interactiveSearchPending) [self invalidateInteractiveSearch];
+        self.publishedPrefix = nil;
+        self.catalogResultsRevision = 0;
+    }
 	_resultArray = newResultArray;
     
 	if ([[resultController window] isVisible])
@@ -312,6 +388,7 @@ NSMutableDictionary *bindingsDict = nil;
 
 - (QSSearchMode)searchMode { return searchMode;  }
 - (void)setSearchMode:(QSSearchMode)newSearchMode {
+    if (newSearchMode != searchMode) [self invalidateInteractiveSearch];
 	// Do not allow the setting of 'Filter Catalog' when in the aSelector (action)
 	if (!((self == [self actionSelector]) && newSearchMode == SearchFilterAll)) {
 		searchMode = newSearchMode;
@@ -520,6 +597,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (IBAction)hideResultView:(id)sender {
+    if ([sender isKindOfClass:NSNotification.class]) [self invalidateInteractiveSearch];
 	[[self window] removeChildWindow:[resultController window]];
 	[resultController setResultIconLoader:nil];
 	[[resultController window] orderOut:self];
@@ -542,6 +620,7 @@ NSMutableDictionary *bindingsDict = nil;
 #pragma mark -
 #pragma mark Object Value
 - (void)selectObjectValue:(id)newObject {
+    if (self.interactiveSearchPending && !self.isPublishingSearchResults) [self invalidateInteractiveSearch];
     QSObject *currentObject = [self objectValue];
     
     // resolve the current and new objects in order to compare them
@@ -560,6 +639,8 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)setObjectValue:(QSBasicObject *)newObject {
+    [self invalidateInteractiveSearch];
+    self.catalogResultsRevision = 0;
 	if (newObject == [self objectValue]) {
 		return;
 	}
@@ -643,6 +724,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)dropObject:(QSBasicObject *)newSelection {
+    if (self.interactiveResultsStale) return;
 	NSString *action = [[self objectValue] actionForDragOperation:NSDragOperationEvery withObject:newSelection];
 	//NSLog(@"action %@", action);
 	QSAction *actionObject = [QSExec actionForIdentifier:action];
@@ -659,6 +741,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)clearSearch {
+    [self invalidateInteractiveSearch];
 	[resetTimer invalidate];
 	[resultTimer invalidate];
 	[self resetString];
@@ -679,6 +762,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)pageScroll:(NSInteger)direction {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self pageScroll:direction]; }]) return;
 	if (![[resultController window] isVisible]) [self showResultView:self];
     
 	NSInteger movement = direction * (NSHeight([[resultController.resultTable enclosingScrollView] frame]) /[resultController.resultTable rowHeight]);
@@ -691,6 +775,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)selectHome:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self selectHome:sender]; }]) return;
 	NSLog(@"act %@", allowNonActions ? @"YES" : @"NO");
 	//	if (allowNonActions)
 	//		[self setObjectValue:[QSObject fileObjectWithPath:NSHomeDirectory()]];
@@ -698,15 +783,18 @@ NSMutableDictionary *bindingsDict = nil;
 
 // Action that selects the root location in dObject/iObject views
 - (void)selectRoot:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self selectRoot:sender]; }]) return;
 	if (allowNonActions)
 		[self setObjectValue:[QSObject fileObjectWithPath:@"/"]];
 }
 
 - (void)scrollToBeginningOfDocument:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self scrollToBeginningOfDocument:sender]; }]) return;
 	[self selectIndex:0];
 }
 
 - (void)scrollToEndOfDocument:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self scrollToEndOfDocument:sender]; }]) return;
 	[self selectIndex:[self.resultArray count] -1];
 }
 
@@ -732,6 +820,7 @@ NSMutableDictionary *bindingsDict = nil;
 #endif
 
 - (void)transmogrifyWithText:(NSString *)string {
+    [self invalidateInteractiveSearch];
 	if (![self allowText]) {
         NSBeep();
         return;
@@ -826,42 +915,46 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)performSearch:(NSTimer *)timer {
-	//NSLog(@"perform search, %d", self);
-	if (validSearch) {
-		[resultController.searchStringField setTextColor:[[NSUserDefaults standardUserDefaults] colorForKey:@"QSAppearance2T"]];
-		[resultController.searchStringField display];
-		[self performSearchFor:partialString from:timer];
-		[resultController.searchStringField display];
-	}
-	// NSLog(@"search performed");
+    if (!self.interactiveSearchPending && (!validSearch || [self usesInteractiveSearch])) return;
+
+    [resultController.searchStringField setTextColor:[[NSUserDefaults standardUserDefaults] colorForKey:@"QSAppearance2T"]];
+    [resultController.searchStringField display];
+    if (self.interactiveSearchPending) {
+        [self submitInteractiveSearch];
+    } else {
+        [self performSearchFor:partialString from:timer];
+    }
+    [resultController.searchStringField display];
 }
 
-	
 - (void)performSearchFor:(NSString *)string from:(id)sender {
-#ifdef DEBUG
-	NSDate *date = [NSDate date];
-#endif
+    if ([self usesInteractiveSearch]) {
+        [partialString setString:string ?: @""];
+        [self partialStringChanged];
+        [searchTimer invalidate];
+        [self submitInteractiveSearch];
+        return;
+    }
 
-	
-    // ***Quicksilver's search algorithm is case insensitive
-    string = [string lowercaseString];
-    
-	// if we're in the action selector, don't do a scored search of all objects, only action objects matching the dObject/iObject
-	NSMutableArray *newResultArray = [[QSLibrarian sharedInstance] scoredArrayForString:string inSet:([self allowNonActions] ? self.searchArray : [[self controller] rankedActions])];
-	
-#ifdef DEBUG
-    if (DEBUG_RANKING) NSLog(@"Searched for \"%@\" in %3fms (%lu items) ", string, 1000 * -[date timeIntervalSinceNow] , (unsigned long)[newResultArray count]);
-#endif
-	
-    // NSLog (@"search for %@", string);
-	//NSLog(@"%d valid", validSearch);
-	if (validSearch = [newResultArray count] >0) {
+    [self invalidateInteractiveSearch];
+    NSString *query = string.lowercaseString;
+    NSArray *candidates = self.allowNonActions ? self.searchArray : [self.controller rankedActions];
+    NSMutableArray *matches = [QSLibrarian.sharedInstance scoredArrayForString:query inSet:candidates];
+    NSUInteger row = searchMode == SearchSnap && matches.count
+        ? [self.resultArray indexOfObject:matches.firstObject] : 0;
+    [self publishMatches:matches query:query candidates:matches selection:row generation:0];
+}
+
+- (void)publishMatches:(NSMutableArray *)newResultArray query:(NSString *)string candidates:(NSArray *)candidates
+              selection:(NSUInteger)row generation:(NSUInteger)generation {
+	if (validSearch = newResultArray.count > 0 && (!generation || row != NSNotFound)) {
 		[self setMatchedString:string];
 		//		[self setScoreData:scores];
 		validMnemonic = YES;
 		if ([self searchMode] == SearchFilterAll || [self searchMode] == SearchFilter) {
 			[self setResultArray:newResultArray];
-            [self setSearchArray:newResultArray];
+            if (generation && generation != self.interactiveSearchGeneration) return;
+            [self setSearchArray:candidates];
         }
 		if ([self searchMode] == SearchFilterAll) {
 			// ! Don't search the entire catalog if we're in the aSelector (actions)
@@ -871,7 +964,7 @@ NSMutableDictionary *bindingsDict = nil;
 		}
         
 		if ([self searchMode] == SearchSnap) {
-			[self selectObject:[newResultArray objectAtIndex:0]];
+            if (row != NSNotFound) [self selectIndex:row];
             
             [self reloadResultTable];
 		} else if (0) { //if should retain the selection
@@ -880,6 +973,7 @@ NSMutableDictionary *bindingsDict = nil;
 			[self selectIndex:0];
 		}
         
+		if (generation && generation != self.interactiveSearchGeneration) return;
 		NSInteger resultBehavior = [[NSUserDefaults standardUserDefaults] integerForKey:kResultWindowBehavior];
         
 		if ([self.resultArray count] > 1) {
@@ -896,6 +990,11 @@ NSMutableDictionary *bindingsDict = nil;
 			}
 		}
 	} else {
+        if (generation) {
+            [self setMatchedString:nil];
+            [self selectObjectValue:nil];
+            if (generation != self.interactiveSearchGeneration) return;
+        }
         if ([[NSUserDefaults standardUserDefaults] boolForKey:@"QSTransformBadSearchToText"] && [self searchMode] == SearchFilterAll) {
             // activate text mode if the prefs setting is set and QS is in the 'Search Catalog' mode
 			[self transmogrifyWithText:partialString];
@@ -907,6 +1006,7 @@ NSMutableDictionary *bindingsDict = nil;
 		[resultController.searchStringField setTextColor:[NSColor redColor]];
 	}
     
+	if (generation && generation != self.interactiveSearchGeneration) return;
 	// Extend Timers
 	if ([searchTimer isValid]) {
 		// NSLog(@"extend");
@@ -918,7 +1018,276 @@ NSMutableDictionary *bindingsDict = nil;
 		CGFloat resetDelay = [[NSUserDefaults standardUserDefaults] floatForKey:kResetDelay];
 		if (resetDelay) [resetTimer setFireDate:[NSDate dateWithTimeIntervalSinceNow:resetDelay]];
 	}
-    
+}
+
+#pragma mark - Interactive ranking
+
+- (NSUInteger)interactiveCatalogRevision {
+    return [[QSLibrarian sharedInstance] rankingRevision];
+}
+
+- (BOOL)usesInteractiveSearch {
+    QSController *app = (QSController *)NSApp.delegate;
+    return [app respondsToSelector:@selector(interfaceController)] &&
+        self == app.interfaceController.dSelector;
+}
+
+- (NSMutableArray *)rankInteractiveQuery:(NSString *)query inSet:(NSArray *)candidates
+                                operation:(NSOperation *)operation {
+    return [QSLibrarian.sharedInstance scoredArrayForString:query inSet:candidates mnemonicsOnly:NO
+                                              cancellation:^BOOL{ return operation.cancelled; }];
+}
+
+- (NSString *)pendingSearchDisplayString {
+    return self.interactiveSearchPending && !self.currentEditor ? self.searchString : nil;
+}
+
+- (id)accessibilityValue {
+    return self.pendingSearchDisplayString ?: [super accessibilityValue];
+}
+
+- (void)setInteractiveSearchPending:(BOOL)pending {
+    BOOL wasPending = _interactiveSearchPending;
+    _interactiveSearchPending = pending;
+    if (wasPending && !pending) {
+        // Refresh the cell when the pending query echo or highlights end.
+        [self setNeedsDisplay:YES];
+        NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+    }
+}
+
+- (void)setInteractiveResultsStale:(BOOL)stale {
+    if (_interactiveResultsStale == stale) return;
+    _interactiveResultsStale = stale;
+    self.resultController.resultTable.enabled = !stale;
+    self.resultController.resultTable.alphaValue = stale ? 0.55 : 1;
+    self.resultController.resultTable.accessibilityHelp = stale ? NSLocalizedString(@"Previous search results", nil) : nil;
+}
+
+- (void)cancelSearchWork {
+    self.submissionReady = NO;
+    if (self.activeSearch && !self.activeSearch.cancelled) {
+        [self.activeSearch cancel];
+    }
+    self.searchIntents = nil;
+    self.transitionInput = nil;
+    self.hasExecutionIntent = NO;
+}
+
+- (void)invalidateInteractiveSearch {
+    if (!self.interactiveSearchGeneration) return;
+    if (self.interactiveSearchPending) [searchTimer invalidate];
+    [self cancelSearchWork];
+    self.interactiveSearchGeneration = QSNextSearchGeneration();
+    self.interactiveSearchPending = NO;
+    self.interactiveResultsStale = NO;
+    self.publishedPrefix = nil;
+    [self restoreSearchStatus];
+}
+
+- (void)restoreSearchStatus {
+    if (self.statusBeforeSearch && self.resultController &&
+        [self.resultController->selectionView.stringValue isEqualToString:NSLocalizedString(@"Searching…", nil)]) {
+        self.resultController->selectionView.stringValue = self.statusBeforeSearch;
+    }
+    self.statusBeforeSearch = nil;
+}
+
+- (void)beginInteractiveEdit {
+    [self cancelSearchWork];
+    self.interactiveSearchGeneration = QSNextSearchGeneration();
+    self.interactiveSearchPending = YES;
+    self.interactiveResultsStale = YES;
+    [resultTimer invalidate];
+    NSUInteger generation = self.interactiveSearchGeneration;
+    __weak QSSearchObjectView *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        QSSearchObjectView *view = weakSelf;
+        if (view.interactiveSearchPending && view.interactiveSearchGeneration == generation && view.resultController) {
+            if (!view.statusBeforeSearch) view.statusBeforeSearch = view.resultController->selectionView.stringValue;
+            view.resultController->selectionView.stringValue = NSLocalizedString(@"Searching…", nil);
+        }
+    });
+}
+
+- (void)submitInteractiveSearch {
+    if (!self.interactiveSearchPending || self.submissionReady || self.hasMarkedText ||
+        (self.activeSearch && self.activeGeneration == self.interactiveSearchGeneration && !self.activeSearch.cancelled)) return;
+    self.submissionReady = YES;
+    [self startReadySearch];
+}
+
+- (void)startReadySearch {
+    if (self.activeSearch || !self.submissionReady || self.hasMarkedText) return;
+    // Class initialization can load the preferred ranking plugin.
+    [QSDefaultObjectRanker class];
+    self.submissionReady = NO;
+    NSUInteger generation = self.interactiveSearchGeneration;
+    self.activeGeneration = generation;
+    NSOperation *token = [[NSOperation alloc] init];
+    self.activeSearch = token;
+    NSString *query = [partialString lowercaseString];
+    NSWindow *window = self.window;
+    BOOL wasVisible = window.isVisible;
+    // Snap only moves the selection within the displayed list. The filter
+    // modes start over in their original scope when a prefix becomes invalid.
+    NSArray *snapRows = searchMode == SearchSnap ? ([self.resultArray copy] ?: @[]) : nil;
+    NSArray *scope = self.allowNonActions ? (snapRows ?: self.sourceArray) : ([self.controller rankedActions] ?: @[]);
+    BOOL filtersResults = searchMode == SearchFilterAll || searchMode == SearchFilter;
+    NSUInteger baseRevision = [self interactiveCatalogRevision];
+    NSArray *subset = filtersResults && self.publishedPrefix && self.prefixRevision == baseRevision &&
+        [query hasPrefix:self.publishedPrefix] ? (self.searchArray ?: scope) : scope;
+    dispatch_async(QSInteractiveSearchQueue(), ^{
+        @autoreleasepool {
+            NSUInteger revision = [self interactiveCatalogRevision];
+            NSMutableArray *matches = nil;
+            NSUInteger row = 0;
+            @try {
+                if (!token.cancelled) {
+                    matches = [self rankInteractiveQuery:query inSet:(revision == baseRevision ? subset : scope) operation:token];
+                    if (snapRows && !token.cancelled) row = QSSearchRowForMatch(snapRows, matches.firstObject, token);
+                }
+            } @catch (NSException *exception) {
+                // A failing plugin must not strand the next query behind this job.
+                matches = nil;
+                NSLog(@"Interactive ranking failed (%@)", exception.name);
+            }
+            NSArray *candidates = filtersResults && !token.cancelled ? [matches copy] : nil;
+            if (token.cancelled) matches = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.activeSearch != token) return;
+                self.activeSearch = nil;
+                BOOL current = generation == self.interactiveSearchGeneration && self.interactiveSearchPending && !token.cancelled;
+                if (current && (![self usesInteractiveSearch] || self.currentEditor ||
+                                self.window != window || (wasVisible && !window.isVisible))) {
+                    [self invalidateInteractiveSearch];
+                    current = NO;
+                }
+                if (current && snapRows && row != NSNotFound &&
+                    (row >= self.resultArray.count || self.resultArray[row] != snapRows[row])) {
+                    // A source can also update a mutable result array in place.
+                    [self invalidateInteractiveSearch];
+                    self.interactiveResultsStale = YES;
+                    current = NO;
+                }
+                current = current && !self.hasMarkedText;
+                BOOL catalogChanged = revision != [self interactiveCatalogRevision];
+                if (current && matches && catalogChanged && self.retriedGeneration != generation) {
+                    // Refresh at most once for an edit so indexing cannot postpone it forever.
+                    self.retriedGeneration = generation;
+                    self.publishedPrefix = nil;
+                    [self submitInteractiveSearch];
+                    current = NO;
+                }
+                BOOL hasMatch = matches.count && row != NSNotFound;
+                BOOL shouldPublish = current && matches && (hasMatch || !catalogChanged);
+                if (shouldPublish) {
+                    self.publishedPrefix = hasMatch && filtersResults ? query : nil;
+                    self.prefixRevision = revision;
+                    if (hasMatch && filtersResults) self.catalogResultsRevision = scope ? 0 : revision;
+                    self.isPublishingSearchResults = YES;
+                    @try {
+                        [self restoreSearchStatus];
+                        [self publishMatches:matches query:query candidates:candidates selection:row generation:generation];
+                    } @finally {
+                        self.isPublishingSearchResults = NO;
+                    }
+                    if (generation == self.interactiveSearchGeneration) {
+                        self.interactiveSearchPending = NO;
+                        self.interactiveResultsStale = !hasMatch;
+                        [self restoreSearchStatus];
+                        NSArray<dispatch_block_t> *intents = self.searchIntents;
+                        self.searchIntents = nil;
+                        self.hasExecutionIntent = NO;
+                        for (dispatch_block_t intent in intents) {
+                            if (!hasMatch || generation != self.interactiveSearchGeneration || ![self hasCurrentSearchSelection]) break;
+                            intent();
+                        }
+                        self.transitionInput = nil;
+                    }
+                } else if (current) {
+                    [self invalidateInteractiveSearch];
+                    self.interactiveResultsStale = YES;
+                }
+                [self startReadySearch];
+            });
+        }
+    });
+}
+
+- (BOOL)hasCurrentSearchSelection {
+    // Focus changes and input timeouts do not change the displayed selection.
+    return !self.catalogResultsRevision || self.catalogResultsRevision == [self interactiveCatalogRevision] ||
+        [QSLibrarian.sharedInstance isCurrentCatalogObject:[super objectValue]];
+}
+
+- (BOOL)deferUntilSearchSettles:(dispatch_block_t)operation execution:(BOOL)execution {
+    if (!self.interactiveSearchPending) return self.interactiveResultsStale;
+    if (execution && self.hasExecutionIntent) return YES;
+    if (execution) self.hasExecutionIntent = YES;
+    if (!self.searchIntents) self.searchIntents = [NSMutableArray array];
+    [self.searchIntents addObject:[operation copy]];
+    if (!self.isPublishingSearchResults && (self.activeGeneration != self.interactiveSearchGeneration || !self.activeSearch)) {
+        [searchTimer invalidate];
+        [self submitInteractiveSearch];
+    }
+    return YES;
+}
+
+// While Tab waits for the current direct object, AppKit still interprets
+// keystrokes in the original responder. Route its committed edits/commands
+// to the requested destination in order once its actions have been refreshed.
+- (BOOL)deferPaneTransitionBackwards:(BOOL)backwards shiftedText:(NSString *)shiftedText {
+    if (!self.interactiveSearchPending) return self.interactiveResultsStale;
+    if (self.transitionInput || self.hasExecutionIntent) return YES;
+    NSMutableArray<void (^)(NSResponder *)> *input = [NSMutableArray array];
+    self.transitionInput = input;
+    __weak QSSearchObjectView *weakSelf = self;
+    [self deferUntilSearchSettles:^{
+        QSSearchObjectView *view = weakSelf;
+        NSWindow *window = view.window;
+        if (!window || window.firstResponder != view) return;
+        [view.controller fireActionUpdateTimer];
+        // Resigning the direct pane invalidates its old query. Keep the destination
+        // operations locally and detach the buffer before any responder callbacks.
+        view.transitionInput = nil;
+        if (shiftedText) {
+            [view.actionSelector setShouldResetSearchString:NO];
+            [window makeFirstResponder:view.actionSelector];
+        } else if (backwards) {
+            [window selectPreviousKeyView:view];
+        } else {
+            [window selectNextKeyView:view];
+        }
+        if (window.firstResponder == view) return;
+        if (shiftedText && window.firstResponder == view.actionSelector) [view.actionSelector insertText:shiftedText];
+        for (void (^edit)(NSResponder *) in input) {
+            NSResponder *destination = window.firstResponder;
+            if (!window.isVisible || destination == view) break;
+            if ([destination isKindOfClass:QSSearchObjectView.class]) {
+                [(QSSearchObjectView *)destination prepareForInputAtTime:NSProcessInfo.processInfo.systemUptime];
+            }
+            edit(destination);
+        }
+    } execution:NO];
+    return YES;
+}
+
+- (NSEventModifierFlags)commandModifierFlags {
+    return self.hasReplayFlags ? self.replayFlags : NSApp.currentEvent.modifierFlags;
+}
+
+- (BOOL)deferSelectionOperation:(dispatch_block_t)operation {
+    NSEventModifierFlags flags = [self commandModifierFlags];
+    return [self deferUntilSearchSettles:^{
+        self.hasReplayFlags = YES;
+        self.replayFlags = flags;
+        @try {
+            operation();
+        } @finally {
+            self.hasReplayFlags = NO;
+        }
+    } execution:NO];
 }
 
 - (void)resetString {
@@ -929,10 +1298,18 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)partialStringChanged {
-	[self setSearchString:[partialString copy]];
+    BOOL interactive = [self usesInteractiveSearch];
+    if (interactive) [self beginInteractiveEdit];
+    [self setSearchString:[partialString copy]];
+    [self setVisibleString:[partialString uppercaseString]];
+    if (interactive) {
+        // visibleString updates the results window. Request a draw of the
+        // direct pane as well, including when that window has never opened.
+        [self setNeedsDisplay:YES];
+        NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+    }
     
 	double searchDelay = [[NSUserDefaults standardUserDefaults] floatForKey:kSearchDelay];
-	
 	// only wait for 'search delay' if we're searching all objects
 	if ([self searchMode] != SearchFilterAll) {
 		[searchTimer invalidate];
@@ -953,8 +1330,6 @@ NSMutableDictionary *bindingsDict = nil;
 		[resultController.searchStringField setTextColor:color];
 	}
     
-	[self setVisibleString:[partialString uppercaseString]];
-    
 	CGFloat resetDelay = [[NSUserDefaults standardUserDefaults] floatForKey:kResetDelay];
 	if (resetDelay) {
 		if ([resetTimer isValid]) {
@@ -966,7 +1341,11 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)executeCommand:(id)sender {
-	[resultTimer invalidate];
+    if (self.interactiveSearchPending || self.interactiveResultsStale) {
+        [[self controller] executeCommand:self]; // The controller guards every execution entry point.
+        return;
+    }
+    [resultTimer invalidate];
 	if ([searchTimer isValid]) {
 		[searchTimer invalidate];
 		[self performSearchFor:partialString from:self];
@@ -1035,6 +1414,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (BOOL)resignFirstResponder {  
+    [self invalidateInteractiveSearch];
 	[resultTimer invalidate];
 	[self hideResultView:self];
 	[self setShouldResetSearchString:YES];
@@ -1085,25 +1465,40 @@ NSMutableDictionary *bindingsDict = nil;
     [aSelector setUpdatesSilently:NO];
 }
 
-// This method deals with all keydowns. Some very interesting things could be done by manipulating this method
+- (void)resetQueryForNextInput {
+    [self invalidateInteractiveSearch];
+    [partialString setString:@""];
+    validSearch = YES;
+    if (searchMode == SearchFilterAll) self.sourceArray = nil;
+    self.shouldResetSearchString = NO;
+}
+
+- (void)prepareForInputAtTime:(NSTimeInterval)timestamp {
+    NSTimeInterval delay = timestamp - lastTime;
+    lastTime = timestamp;
+    lastProc = [NSDate timeIntervalSinceReferenceDate];
+    CGFloat resetDelay = [[NSUserDefaults standardUserDefaults] floatForKey:kResetDelay];
+    if ((resetDelay && delay > resetDelay) || self.shouldResetSearchString) {
+        if (self.interactiveResultsStale) {
+            // Return and Tab still refer to the outstanding query after an idle
+            // pause. Reset only if AppKit interprets this event as a new text edit.
+            self.shouldResetSearchString = YES;
+        } else {
+            [self resetQueryForNextInput];
+        }
+    }
+}
+
 - (void)keyDown:(NSEvent *)theEvent {
-   
+    if (self.transitionInput) {
+        if (![self hasMarkedText] && [self handleBoundKey:theEvent]) return;
+        [self interpretKeyEvents:@[theEvent]];
+        return;
+    }
+
     [NSThread setThreadPriority:1.0];
-	NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-	NSTimeInterval delay = [theEvent timestamp] -lastTime;
-	//if (VERBOSE) NSLog(@"KeyD: %@\r%@", [theEvent characters] , theEvent);
-	lastTime = [theEvent timestamp];
-	lastProc = now;
-	CGFloat resetDelay = [[NSUserDefaults standardUserDefaults] floatForKey:kResetDelay];
-	if ((resetDelay && delay > resetDelay) || [self shouldResetSearchString]) {
-		[partialString setString:@""];
-		validSearch = YES;
-		if ([self searchMode] == SearchFilterAll) {
-			[self setSourceArray:nil];
-		}
-		[self setShouldResetSearchString:NO];
-	}
-	
+    [self prepareForInputAtTime:theEvent.timestamp];
+
 	NSString *eventCharactersIgnoringModifiers = [theEvent charactersIgnoringModifiers];
 	// ***warning  * have downshift move to indirect object
 	if ([eventCharactersIgnoringModifiers isEqualToString:@"/"] && [self handleSlashEvent:theEvent])
@@ -1129,7 +1524,7 @@ NSMutableDictionary *bindingsDict = nil;
         && [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:[[theEvent characters] characterAtIndex:0]]
         && self == [self directSelector]) {
         // Don't try and change the action using shift keys if the dObject is empty
-        if (![[self directSelector] objectValue]) {
+        if (!self.interactiveSearchPending && ![[self directSelector] objectValue]) {
             NSBeep();
             return;
         }
@@ -1190,6 +1585,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (BOOL)handleShiftedKeyEvent:(NSEvent *)theEvent {
+    if ([self deferPaneTransitionBackwards:NO shiftedText:theEvent.charactersIgnoringModifiers]) return YES;
 	if ([[resultController window] isVisible]) {
 		[self hideResultView:self];
 		[self setShouldResetSearchString:YES];
@@ -1246,6 +1642,8 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (BOOL)handleRepeaterEvent:(NSEvent *)theEvent {
+    // The held-key shortcut consults the current object's mnemonics and can execute it.
+    if (self.interactiveResultsStale) return YES;
 	//if (VERBOSE) NSLog(@"repeater");
 	[resultTimer invalidate];
     
@@ -1292,6 +1690,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)mouseDown:(NSEvent *)theEvent {
+    if (self.interactiveResultsStale) return;
 	if ([theEvent clickCount] > 1) {
 		[(QSInterfaceController *)[[self window] windowController] executeCommand:self];
 	} else {
@@ -1330,7 +1729,24 @@ NSMutableDictionary *bindingsDict = nil;
     return;
 }*/
 
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    return self.interactiveResultsStale ? NSDragOperationNone : [super draggingUpdated:sender];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    return !self.interactiveResultsStale && [super performDragOperation:sender];
+}
+
+- (void)copy:(id)sender {
+    if (!self.interactiveResultsStale) [super copy:sender];
+}
+
+- (void)cut:(id)sender {
+    if (!self.interactiveResultsStale) [super cut:sender];
+}
+
 - (void)scrollWheel:(NSEvent *)theEvent {
+    if (self.interactiveResultsStale) return;
 	CGFloat delta = [theEvent deltaY];
 
 	if (!delta) {
@@ -1368,7 +1784,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)theEvent {
-    if (![[self directSelector] objectValue]) {
+    if (![[self directSelector] objectValue] && !self.interactiveSearchPending) {
         return NO;
     }
 	if ([[theEvent charactersIgnoringModifiers] isEqualToString:@"\r"] && ([theEvent modifierFlags] & NSEventModifierFlagCommand) > 0) {
@@ -1394,6 +1810,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (IBAction)shortCircuit:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self shortCircuit:sender]; }]) return;
 	[self updateHistory];
 	[self saveMnemonic];
 	[[self controller] shortCircuit:self];
@@ -1402,6 +1819,9 @@ NSMutableDictionary *bindingsDict = nil;
 
 - (void)insertSpace:(id)sender {
     QSSearchSpaceBarBehavior behavior = [[NSUserDefaults standardUserDefaults] integerForKey:@"QSSearchSpaceBarBehavior"];
+
+    if (behavior != QSSearchSpaceBarBehaviorNormal && behavior != QSSearchSpaceBarBehaviorSwitchToText &&
+        self.interactiveResultsStale && [self deferSelectionOperation:^{ [self insertSpace:sender]; }]) return;
 
     QSObject *newSelectedObject = nil;
     QSAction *action = nil;
@@ -1420,7 +1840,7 @@ NSMutableDictionary *bindingsDict = nil;
 			[self insertText:@" "];
 			break;
 		case QSSearchSpaceBarBehaviorSelectNextResult:
-			if ([[NSApp currentEvent] modifierFlags] & NSEventModifierFlagShift)
+			if ([self commandModifierFlags] & NSEventModifierFlagShift)
 				[self moveUp:sender];
 			else
 				[self moveDown:sender];
@@ -1432,7 +1852,7 @@ NSMutableDictionary *bindingsDict = nil;
 			[self transmogrify:sender];
 			break;
 		case QSSearchSpaceBarBehaviorSelectContents:
-			if ([[NSApp currentEvent] modifierFlags] & NSEventModifierFlagShift)
+			if ([self commandModifierFlags] & NSEventModifierFlagShift)
 				[self moveLeft:sender];
 			else
 				[self moveRight:sender];
@@ -1449,7 +1869,7 @@ NSMutableDictionary *bindingsDict = nil;
                 [self shortCircuit:sender];
             }
             // go to parent if one exists
-			else if ([[NSApp currentEvent] modifierFlags] & NSEventModifierFlagShift)
+			else if ([self commandModifierFlags] & NSEventModifierFlagShift)
             {
                 [self moveLeft:sender];
             }
@@ -1487,16 +1907,19 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (IBAction)sortByScore:(id)sender {
+    if (self.interactiveResultsStale) return;
 	[(NSMutableArray *)[self resultArray] sortUsingSelector:@selector(scoreCompare:)];
 	[self reloadResultTable];
 }
 
 - (IBAction)sortByName:(id)sender {
+    if (self.interactiveResultsStale) return;
 	[(NSMutableArray *)[self resultArray] sortUsingSelector:@selector(nameCompare:)];
 	[self reloadResultTable];
 }
 
 - (IBAction)grabSelection:(id)sender {
+    [self invalidateInteractiveSearch];
 	if (!allowNonActions) return;
 	QSObject *newSelection = [self externalSelection];
 	[self redisplayObjectValue:newSelection];
@@ -1518,6 +1941,7 @@ NSMutableDictionary *bindingsDict = nil;
 #pragma mark -
 #pragma mark NSResponder Key Bindings
 - (void)deleteBackward:(id)sender {
+    self.publishedPrefix = nil;
 	if ([[self partialString] length] > 0 || matchedString) {
 		if ([[NSUserDefaults standardUserDefaults] boolForKey:kDoubleDeleteClearsObject]) {
 			// option to have delete clear the entire search string
@@ -1542,7 +1966,7 @@ NSMutableDictionary *bindingsDict = nil;
 			[resultController.searchStringField setTextColor:[[NSUserDefaults standardUserDefaults] colorForKey:@"QSAppearance2T"]];
 		}
 	}
-    if ([self matchedString] == nil && ![[[self window] currentEvent] isARepeat]) {
+    if (!self.interactiveSearchPending && [self matchedString] == nil && ![[[self window] currentEvent] isARepeat]) {
 		historyIndex = -1;
         [super delete:sender];
     }
@@ -1554,11 +1978,13 @@ NSMutableDictionary *bindingsDict = nil;
 - (void)scrollPageDown:(id)sender {[self pageScroll:1];}
 
 - (void)moveDown:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self moveDown:sender]; }]) return;
 	if (![[resultController window] isVisible]) [self showResultView:self];
 	[self moveSelectionBy:1];
 }
 
 - (void)moveUp:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self moveUp:sender]; }]) return;
 	if (![[resultController window] isVisible]) [self showResultView:self];
 	[self moveSelectionBy:-1];
 }
@@ -1572,6 +1998,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)reset:(id)sender {
+    [self invalidateInteractiveSearch];
 	if ([[resultController window] isVisible]) {
 		[self hideResultView:self];
 	}
@@ -1584,6 +2011,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)cancelOperation:(id)sender {
+    [self invalidateInteractiveSearch];
 	if ([self currentEditor]) {
 		[[self window] makeFirstResponder:self];
 		return;
@@ -1598,15 +2026,18 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)selectAll:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self selectAll:sender]; }]) return;
 	[self redisplayObjectValue:[QSObject objectByMergingObjects:self.resultArray]];
 }
 
 - (void)insertTab:(id)sender {
+    if ([self deferPaneTransitionBackwards:NO shiftedText:nil]) return;
 	[resultTimer invalidate];
 	[[self window] selectNextKeyView:self];
 }
 
 - (void)insertBacktab:(id)sender {
+    if ([self deferPaneTransitionBackwards:YES shiftedText:nil]) return;
 	[resultTimer invalidate];
 	[[self window] selectPreviousKeyView:self];
 }
@@ -1678,6 +2109,22 @@ NSMutableDictionary *bindingsDict = nil;
     [self insertText:aString replacementRange:NSMakeRange(0,0)];
 }
 - (void)insertText:(id)aString replacementRange:(NSRange)replacementRange {
+    hasMarkedTextState = NO;
+    if (self.transitionInput) {
+        id committed = [aString copy];
+        [self.transitionInput addObject:^(NSResponder *destination) {
+            if ([destination respondsToSelector:@selector(insertText:replacementRange:)]) {
+                [(id<NSTextInputClient>)destination insertText:committed replacementRange:replacementRange];
+            } else {
+                [destination insertText:committed];
+            }
+        }];
+        if (self.submissionReady) [self startReadySearch];
+        else [self submitInteractiveSearch];
+        return;
+    }
+    if (self.interactiveResultsStale && self.shouldResetSearchString) [self resetQueryForNextInput];
+    if ([aString isKindOfClass:NSAttributedString.class]) aString = [aString string];
 	if (![partialString length]) {
 		historyIndex = -1;
 		[self setSearchArray:self.sourceArray];
@@ -1687,6 +2134,21 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)doCommandBySelector:(SEL)aSelector {
+    if (self.transitionInput && aSelector != @selector(cancelOperation:) &&
+        aSelector != @selector(performClose:) && aSelector != @selector(complete:)) {
+        NSEventModifierFlags flags = [self commandModifierFlags];
+        [self.transitionInput addObject:^(NSResponder *destination) {
+            QSSearchObjectView *view = [destination isKindOfClass:QSSearchObjectView.class] ? (id)destination : nil;
+            view.hasReplayFlags = YES;
+            view.replayFlags = flags;
+            @try {
+                [destination doCommandBySelector:aSelector];
+            } @finally {
+                view.hasReplayFlags = NO;
+            }
+        }];
+        return;
+    }
 #ifdef DEBUG
 	if (VERBOSE && ![self respondsToSelector:aSelector])
 		NSLog(@"Unhandled Command: %@", NSStringFromSelector(aSelector) );
@@ -1701,6 +2163,10 @@ NSMutableDictionary *bindingsDict = nil;
 - (void)setMarkedText:(id)aString selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
 	// Set marked text state for input method composition
 	hasMarkedTextState = (aString != nil && [aString length] > 0);
+    if (hasMarkedTextState && self.interactiveSearchPending && !self.transitionInput) {
+        [self cancelSearchWork];
+        self.interactiveSearchGeneration = QSNextSearchGeneration();
+    }
 
 	// Extend timers when input method is composing text
 	// This prevents the search from timing out while user is typing with input methods
@@ -1720,7 +2186,11 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)unmarkText {
-	hasMarkedTextState = NO;
+    hasMarkedTextState = NO;
+    if (self.interactiveSearchPending && !searchTimer.isValid) {
+        if (self.submissionReady) [self startReadySearch];
+        else [self submitInteractiveSearch];
+    }
 }
 - (BOOL)hasMarkedText { return hasMarkedTextState; }
 - (NSInteger)conversationIdentifier { return (long)self; }
@@ -1776,6 +2246,7 @@ NSMutableDictionary *bindingsDict = nil;
 }
 
 - (void)setHistoryState:(NSDictionary *)state {
+    [self invalidateInteractiveSearch];
 	[self setSourceArray:[state objectForKey:@"sourceArray"]];
 	[self setResultArray:[state objectForKey:@"resultArray"]];
 	[self setVisibleString:[state objectForKey:@"visibleString"]];
@@ -1865,28 +2336,33 @@ NSMutableDictionary *bindingsDict = nil;
 
 @implementation QSSearchObjectView (Browsing)
 - (void)moveWordRight:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self moveWordRight:sender]; }]) return;
 	[self browse:1];
 
 }
 - (void)moveWordLeft:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self moveWordLeft:sender]; }]) return;
 	[self browse:-1];
 
 }
 - (void)moveRight:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self moveRight:sender]; }]) return;
 	[self updateHistory];
 	[self saveMnemonic];
 	[self browse:1];
 }
 - (void)moveLeft:(id)sender {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self moveLeft:sender]; }]) return;
 	[self browse:-1];
 }
 
 - (void)browse:(NSInteger)direction {
+    if (self.interactiveResultsStale && [self deferSelectionOperation:^{ [self browse:direction]; }]) return;
     NSArray *newObjects = nil;
 	QSObject * newSelectedObject = [super objectValue];
     QSObject * parent = nil;
 
-	BOOL alt = ([[NSApp currentEvent] modifierFlags] & NSEventModifierFlagOption) > 0;
+	BOOL alt = ([self commandModifierFlags] & NSEventModifierFlagOption) > 0;
 
 
     if (direction>0 && ([newSelectedObject hasChildren] || alt)) {
@@ -2004,6 +2480,7 @@ NSMutableDictionary *bindingsDict = nil;
 
 
 - (BOOL)canQuicklookCurrentObject {
+    if (self.interactiveResultsStale) return NO;
     id object = [self objectValue];
     // resolve ranked objects
     if ([object isKindOfClass:[QSRankedObject class]]) {
