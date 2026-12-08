@@ -700,6 +700,7 @@
 		E1E5FC1707B20DD20044D6EF /* QSObjectFormatter.m in Sources */ = {isa = PBXBuildFile; fileRef = E1E5FBAA07B20DD20044D6EF /* QSObjectFormatter.m */; };
 		E1E5FC1807B20DD20044D6EF /* QSObjectRanker.h in Headers */ = {isa = PBXBuildFile; fileRef = E1E5FBAB07B20DD20044D6EF /* QSObjectRanker.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		E1E5FC1907B20DD20044D6EF /* QSObjectRanker.m in Sources */ = {isa = PBXBuildFile; fileRef = E1E5FBAC07B20DD20044D6EF /* QSObjectRanker.m */; };
+		C6E241E033972A3200BE0603 /* QSCatalogSearchIndex.m in Sources */ = {isa = PBXBuildFile; fileRef = C6E241E033972A3200BE0602 /* QSCatalogSearchIndex.m */; };
 		E1E5FC1A07B20DD20044D6EF /* QSObjectSource.h in Headers */ = {isa = PBXBuildFile; fileRef = E1E5FBAD07B20DD20044D6EF /* QSObjectSource.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		E1E5FC1B07B20DD20044D6EF /* QSObjectSource.m in Sources */ = {isa = PBXBuildFile; fileRef = E1E5FBAE07B20DD20044D6EF /* QSObjectSource.m */; };
 		E1E5FC1C07B20DD20044D6EF /* QSParser.h in Headers */ = {isa = PBXBuildFile; fileRef = E1E5FBAF07B20DD20044D6EF /* QSParser.h */; settings = {ATTRIBUTES = (Public, ); }; };
@@ -2357,8 +2358,11 @@
 		E1E5FBA907B20DD20044D6EF /* QSObjectFormatter.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = QSObjectFormatter.h; sourceTree = "<group>"; usesTabs = 1; };
 		E1E5FBAA07B20DD20044D6EF /* QSObjectFormatter.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = QSObjectFormatter.m; sourceTree = "<group>"; usesTabs = 1; };
 		E1E5FBAB07B20DD20044D6EF /* QSObjectRanker.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = QSObjectRanker.h; sourceTree = "<group>"; usesTabs = 1; };
+		C6E241E033972A3200BE0601 /* QSCatalogSearchIndex.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = QSCatalogSearchIndex.h; sourceTree = "<group>"; usesTabs = 1; };
 		E1E5FBAC07B20DD20044D6EF /* QSObjectRanker.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = QSObjectRanker.m; sourceTree = "<group>"; usesTabs = 1; };
+		C6E241E033972A3200BE0602 /* QSCatalogSearchIndex.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = QSCatalogSearchIndex.m; sourceTree = "<group>"; usesTabs = 1; };
 		E1E5FBAD07B20DD20044D6EF /* QSObjectSource.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = QSObjectSource.h; sourceTree = "<group>"; usesTabs = 1; };
+		C6E241E033972A3200BE0604 /* QSRankingPrivate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QSRankingPrivate.h; sourceTree = "<group>"; };
 		E1E5FBAE07B20DD20044D6EF /* QSObjectSource.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = QSObjectSource.m; sourceTree = "<group>"; usesTabs = 1; };
 		E1E5FBAF07B20DD20044D6EF /* QSParser.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = QSParser.h; sourceTree = "<group>"; usesTabs = 1; };
 		E1E5FBB007B20DD20044D6EF /* QSParser.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = QSParser.m; sourceTree = "<group>"; usesTabs = 1; };
@@ -3670,7 +3674,10 @@
 				E1E5FBA907B20DD20044D6EF /* QSObjectFormatter.h */,
 				E1E5FBAA07B20DD20044D6EF /* QSObjectFormatter.m */,
 				E1E5FBAB07B20DD20044D6EF /* QSObjectRanker.h */,
+				C6E241E033972A3200BE0601 /* QSCatalogSearchIndex.h */,
 				E1E5FBAC07B20DD20044D6EF /* QSObjectRanker.m */,
+				C6E241E033972A3200BE0602 /* QSCatalogSearchIndex.m */,
+				C6E241E033972A3200BE0604 /* QSRankingPrivate.h */,
 				E1E5FBAD07B20DD20044D6EF /* QSObjectSource.h */,
 				E1E5FBAE07B20DD20044D6EF /* QSObjectSource.m */,
 				E1E5FBAF07B20DD20044D6EF /* QSParser.h */,
@@ -5082,6 +5089,7 @@
 				0D15B5C12817EE7B00CD72C5 /* QSScreenshots.m in Sources */,
 				E1E5FC1707B20DD20044D6EF /* QSObjectFormatter.m in Sources */,
 				E1E5FC1907B20DD20044D6EF /* QSObjectRanker.m in Sources */,
+				C6E241E033972A3200BE0603 /* QSCatalogSearchIndex.m in Sources */,
 				E1E5FC1B07B20DD20044D6EF /* QSObjectSource.m in Sources */,
 				E1E5FC1D07B20DD20044D6EF /* QSParser.m in Sources */,
 				9294A4E70D0FA219000EAE2E /* QSPaths.m in Sources */,
