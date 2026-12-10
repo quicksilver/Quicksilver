@@ -163,7 +163,7 @@
 - (void)testClearingSearchStringOnTrigger {
 
     QSInterfaceController *i = [(QSController *)[NSApp delegate] interfaceController];
-    NSEvent *typeAEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:256 timestamp:15127.081604936 windowNumber:[[i window] windowNumber] context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
+    NSEvent *typeAEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:256 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:[[i window] windowNumber] context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
     // Simulate typing 'a' into the dSelector
     [[i dSelector] keyDown:typeAEvent];
 
@@ -189,12 +189,23 @@
  */
 - (void)testThirdPaneClosingBehaviour {
 	QSInterfaceController *i = [(QSController *)[NSApp delegate] interfaceController];
+    QSSearchObjectView *direct = i.dSelector;
+    [direct clearAll];
+    [i clearObjectView:i.aSelector];
+    [i clearObjectView:i.iSelector];
+    // Use a file result whose actions support both Open and Open With.
+    QSObject *applications = [QSObject fileObjectWithPath:@"/Applications"];
+    [direct setSearchMode:SearchFilter];
+    direct.sourceArray = @[applications];
 
-	NSEvent *typeAEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:256 timestamp:15127.081604936 windowNumber:[[i window] windowNumber] context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
-	[[i dSelector] keyDown:typeAEvent];
+	NSEvent *typeAEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:256 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:[[i window] windowNumber] context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
+    [direct keyDown:typeAEvent];
 
-	// dSelector is populated with an object
-	XCTAssertNotNil([[i dSelector] objectValue]);
+    XCTestExpectation *searchSettled = [self keyValueObservingExpectationForObject:direct
+        keyPath:@"interactiveSearchPending" expectedValue:@NO];
+    [self waitForExpectations:@[searchSettled] timeout:10.0];
+
+    XCTAssertEqual(direct.objectValue, applications);
 
 	// aSelector is nil until the actions timer has fired
 	XCTAssertNil([[i aSelector] objectValue]);
@@ -207,7 +218,7 @@
 	XCTAssertFalse([self isViewVisible:[i iSelector] forController:i]);
 
 	// Type "open with" into aSelector to select a 2-arg action
-	NSEvent *searchForActionEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:256 timestamp:15127.081604936 windowNumber:[[i window] windowNumber] context:nil characters:@"open with" charactersIgnoringModifiers:@"open with" isARepeat:NO keyCode:0];
+	NSEvent *searchForActionEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:256 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:[[i window] windowNumber] context:nil characters:@"open with" charactersIgnoringModifiers:@"open with" isARepeat:NO keyCode:0];
 	[[i aSelector] keyDown:searchForActionEvent];
 
 	// Wait for indirect objects to be populated (deterministic via completion block)
@@ -222,7 +233,7 @@
 	XCTAssertTrue([self isViewVisible:[i iSelector] forController:i]);
 
 	// Clear the first pane (⌃U)
-	NSEvent *clearEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:NSEventModifierFlagControl timestamp:15127.081604936 windowNumber:[[i window] windowNumber] context:nil characters:@"u" charactersIgnoringModifiers:@"u" isARepeat:NO keyCode:32];
+	NSEvent *clearEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0, 0) modifierFlags:NSEventModifierFlagControl timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:[[i window] windowNumber] context:nil characters:@"u" charactersIgnoringModifiers:@"u" isARepeat:NO keyCode:32];
 	[[i dSelector] keyDown:clearEvent];
 
 	XCTAssertNil([[i dSelector] objectValue]);

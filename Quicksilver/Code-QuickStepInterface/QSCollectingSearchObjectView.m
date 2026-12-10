@@ -60,6 +60,8 @@
 	[super insertText:aString replacementRange:replacementRange];
 }
 - (IBAction)collect:(id)sender { //Adds additional objects to a collection
+    __weak QSCollectingSearchObjectView *weakSelf = self;
+    if ([self deferUntilSearchSettles:^{ [weakSelf collect:nil]; } execution:NO]) return;
 	collecting = YES;
 	if ([super objectValue] && ![collection containsObject:[super objectValue]]) {
 		[collection addObject:[super objectValue]];

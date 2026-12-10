@@ -48,6 +48,7 @@
 @private
 	NSObject <QSObjectRanker> *ranker;
     NSBundle                  *bundle;
+    id qs_cachedRankingSnapshot;
 }
 - (NSUInteger)primaryCount;
 - (NSImage *)icon;

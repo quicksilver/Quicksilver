@@ -48,6 +48,7 @@ extern QSLibrarian *QSLib; // Shared Instance
 @property (retain) NSMutableDictionary *objectDictionary;
 @property (retain) QSObject *pasteboardObject;
 @property (retain, readonly) QSTask *scanTask;
+@property (nonatomic, readonly) uint64_t rankingRevision;
 
 + (id)sharedInstance;
 + (void)removeIndexes;
@@ -72,6 +73,8 @@ extern QSLibrarian *QSLib; // Shared Instance
 //- (BOOL)loadIndexesForEntries:(NSArray *)theEntries;
 - (void)recalculateTypeArraysForItem:(QSCatalogEntry *)entry __deprecated;
 - (QSObject *)objectWithIdentifier:(NSString *)ident;
+/// Whether the same object is still present and eligible for global catalog results.
+- (BOOL)isCurrentCatalogObject:(QSBasicObject *)object;
 - (void)setIdentifier:(NSString *)ident forObject:(QSObject *)obj;
 - (void)removeObjectWithIdentifier:(NSString *)ident;
 - (NSArray *)arrayForType:(NSString *)string;
@@ -98,6 +101,9 @@ extern QSLibrarian *QSLib; // Shared Instance
 - (NSMutableArray *)scoredArrayForString:(NSString *)string inNamedSet:(NSString *)setName __attribute__((deprecated));
 - (NSMutableArray *)scoredArrayForString:(NSString *)searchString inSet:(id)set;
 - (NSMutableArray *)scoredArrayForString:(NSString *)searchString inSet:(NSArray *)set mnemonicsOnly:(BOOL)mnemonicsOnly;
+// Synchronous worker API; UI scheduling and completion publication belong to
+// the caller. nil means cancelled, an empty array is a completed empty search.
+- (NSMutableArray *)scoredArrayForString:(NSString *)searchString inSet:(NSArray *)set mnemonicsOnly:(BOOL)mnemonicsOnly cancellation:(BOOL (^)(void))isCancelled;
 - (NSMutableArray *)shelfNamed:(NSString *)shelfName;
 //- (void)registerActions:(id)actionObject;
 //- (void)loadActionsForObject:(id)actionObject;

@@ -1,4 +1,5 @@
 #import "QSMnemonics.h"
+#import "QSRankingPrivate.h"
 
 @interface QSMnemonics () {
 	dispatch_queue_t write_queue;
@@ -10,9 +11,10 @@
 
 + (id)sharedInstance {
 	static QSMnemonics *_sharedInstance = nil;
-	if (!_sharedInstance) {
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
 		_sharedInstance = [[[self class] allocWithZone:nil] init];
-	}
+	});
 	return _sharedInstance;
 }
 
@@ -59,6 +61,13 @@
 	return objectMnemonics;
 }
 
+- (NSDictionary *)rankingSnapshot {
+    @synchronized(self) {
+        return @{@"implied": [[NSDictionary alloc] initWithDictionary:objectMnemonics copyItems:YES],
+                 @"abbreviation": [[NSDictionary alloc] initWithDictionary:abbrevMnemonics copyItems:YES]};
+    }
+}
+
 - (NSDictionary *)objectMnemonicsForID:(NSString *)key {
 	return [objectMnemonics objectForKey:key];
 }
@@ -69,8 +78,11 @@
 
 - (void)removeAbbrevMnemonic:(NSString *)mnem forID:(NSString *)key {
 	if (!mnem) return;
+    @synchronized(self) {
 	[[abbrevMnemonics objectForKey:mnem] removeObject:key];
+    QSAdvanceMnemonicRevision();
 	[self writeItems:self];
+    }
 }
 
 - (BOOL)addAbbrevMnemonic:(NSString *)mnem forObject:(QSObject *)object {
@@ -98,6 +110,7 @@
     
 
 	NSMutableArray *objectEntry;
+    @synchronized(self) {
 	if (!(objectEntry = [abbrevMnemonics objectForKey:mnem]) ) {
 		objectEntry = [NSMutableArray arrayWithCapacity:1];
 		[abbrevMnemonics setObject:objectEntry forKey:mnem];
@@ -128,15 +141,20 @@
 
 	[recentMnemonics setObject:key forKey:mnem];
 
+    QSAdvanceMnemonicRevision();
 	[self writeItems:self];
     return YES;
+    }
 }
 
 - (void)removeObjectMnemonic:(NSString *)mnem forID:(NSString *)key {
 	if (!mnem) mnem = @"";
 	if (!key) return;
+    @synchronized(self) {
 	[[objectMnemonics objectForKey:key] removeObjectForKey:mnem];
+    QSAdvanceMnemonicRevision();
 	[self writeItems:self];
+    }
 }
 
 - (BOOL)checkForValidObject:(QSObject *)object withMnemonic:(NSString *)mnem {
@@ -164,29 +182,39 @@
     mnem = [mnem lowercaseString];
 
 	NSMutableDictionary *objectEntry;
+    @synchronized(self) {
 	if (!(objectEntry = [objectMnemonics objectForKey:key]) ) {
 		objectEntry = [NSMutableDictionary dictionaryWithCapacity:1];
 		[objectMnemonics setObject:objectEntry forKey:key];
 	}
 	[objectEntry setObject:[NSNumber numberWithInteger:([[objectEntry objectForKey:mnem] integerValue]) +1] forKey:mnem];
 	
+    QSAdvanceMnemonicRevision();
 	[self writeItems:self];
     return YES;
+    }
 }
 
 - (void)writeItems:(id)sender {
+    // A newly learned identifier may need to join the sparse set whose
+    // results use mnemonic scoring. Warm it before the next activation.
+    dispatch_async(dispatch_get_main_queue(), ^{ [QSLib scheduleCatalogSearchIndex]; });
+    @synchronized(self) {
 	shouldWrite = YES;
+    }
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)), write_queue, ^{
-		if (!self->shouldWrite) {
-			return;
-		}
+        NSData *snapshot;
+        @synchronized(self) {
+            if (!self->shouldWrite) return;
+            snapshot = [NSPropertyListSerialization dataWithPropertyList:self->mnemonics format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+            self->shouldWrite = NO;
+        }
 		NSFileManager *manager = [NSFileManager defaultManager];
 		NSString *path = [pMnemonicStorage stringByStandardizingPath];
 		if (![manager fileExistsAtPath:[path stringByDeletingLastPathComponent] isDirectory:nil])
 			[manager createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:NO attributes:nil error:nil];
 		//NSLog(@"Mnemonics:%@", mnemonics);
-		[self->mnemonics writeToFile:path atomically:YES];
-		self->shouldWrite = NO;
+		[snapshot writeToFile:path atomically:YES];
 	});
 }
 

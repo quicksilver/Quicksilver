@@ -34,6 +34,12 @@
 @property (readonly, retain) NSMutableDictionary *info;
 
 @property (readonly) BOOL canBeDeleted;
+
+/// Capture edited settings on their owning thread. Filesystem workers read only this immutable snapshot.
+- (void)captureScanSettings;
+@property (readonly, copy) NSDictionary *scanSettingsSnapshot;
+/// A failed filesystem read cannot establish whether the previously indexed items still exist.
+- (void)preserveContentsOnScanFailure;
 @end
 
 @interface QSCatalogEntry (OldStyleSourceSupport)

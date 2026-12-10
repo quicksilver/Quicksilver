@@ -27,8 +27,7 @@
 	NSDictionary *settings = entry.sourceSettings;
 	if ([settings[@"watchTarget"] boolValue]) {
 		NSString *path = [self prefFileForBundle:[settings objectForKey:kDefaultsObjectSourceBundleID]];
-        // See VDKQueue.h for more information on queues
-		[[QSVoyeur sharedInstance] addPath:path notifyingAbout:NOTE_DELETE | NOTE_WRITE];
+		[[QSVoyeur sharedInstance] addPath:path notifyingAbout:QSVoyeurEventDelete | QSVoyeurEventWrite];
 #ifdef DEBUG
 		if (VERBOSE) NSLog(@"Watching Path %@", path);
 #endif

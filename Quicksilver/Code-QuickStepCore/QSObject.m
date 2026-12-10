@@ -1,4 +1,5 @@
 #import "QSObject.h"
+#import "QSRankingPrivate.h"
 #import "QSLibrarian.h"
 #import "QSDebug.h"
 #import "QSObjectHandler.h"
@@ -9,6 +10,8 @@
 
 static NSMutableSet *iconLoadedSet;
 static NSMutableSet *childLoadedSet;
+
+static BOOL QSRankingValuesEqual(id left, id right) { return left == right || [left isEqual:right]; }
 
 BOOL QSObjectInitialized = NO;
 
@@ -306,7 +309,10 @@ NSSize QSMaxIconSize;
 }
 
 - (void)setMeta:(NSMutableDictionary *)obj {
-    meta = obj;
+    @synchronized(self) {
+    meta = [QSThreadSafeMutableDictionary dictionaryWithDictionary:obj ?: @{}];
+    [self qs_invalidateRankingSnapshot];
+    }
 }
 
 - (void)setData:(NSMutableDictionary *)obj {
@@ -473,6 +479,10 @@ NSSize QSMaxIconSize;
     if (!aKey) {
         return;
     }
+    @synchronized(self) {
+    if ([aKey isEqual:kAdditionalSearchContext] && !QSRankingValuesEqual([cache objectForKey:aKey], object)) {
+        [self qs_invalidateRankingSnapshot];
+    }
 	if (object) {
 		if (object != [[self cache] objectForKey:aKey]) {
 			[[self cache] setObject:object forKey:aKey];
@@ -480,6 +490,7 @@ NSSize QSMaxIconSize;
 	} else {
 		[[self cache] removeObjectForKey:aKey];
 	}
+    }
 }
 
 - (id)objectForMeta:(id)aKey {
@@ -490,6 +501,11 @@ NSSize QSMaxIconSize;
     if (!aKey) {
         return;
     }
+    @synchronized(self) {
+    if (([aKey isEqual:kQSObjectPrimaryName] || [aKey isEqual:kQSObjectAlternateName] || [aKey isEqual:kQSObjectObjectID]) &&
+        !QSRankingValuesEqual([meta objectForKey:aKey], object)) {
+        [self qs_invalidateRankingSnapshot];
+    }
     if (object) {
         if (object != [meta objectForKey:aKey]) {
             [meta setObject:object forKey:aKey];
@@ -497,15 +513,19 @@ NSSize QSMaxIconSize;
     } else {
         [meta removeObjectForKey:aKey];
     }
+    }
 }
 
 - (NSMutableDictionary *)cache {
 	return cache;
 }
 - (void)setCache:(NSMutableDictionary *)aCache {
+    @synchronized(self) {
 	if (cache != aCache) {
+        [self qs_invalidateRankingSnapshot];
 		cache = [QSThreadSafeMutableDictionary dictionaryWithDictionary:aCache];
 	}
+    }
 }
 
 - (void)forwardInvocation:(NSInvocation *)invocation {
@@ -690,6 +710,8 @@ NSSize QSMaxIconSize;
 - (void)setIdentifier:(NSString *)newIdentifier
 {
     @synchronized(self) {
+        NSString *previousIdentifier = flags.noIdentifier ? nil : (identifier ?: [meta objectForKey:kQSObjectObjectID]);
+        if (!QSRankingValuesEqual(previousIdentifier, newIdentifier)) [self qs_invalidateRankingSnapshot];
         if (identifier != nil && newIdentifier != nil) {
             if(![identifier isEqualToString:newIdentifier]) {
                 [QSLib removeObjectWithIdentifier:identifier];
@@ -714,14 +736,18 @@ NSSize QSMaxIconSize;
 }
 
 - (NSString *)name {
+    @synchronized(self) {
 	if (!name) {
         name = [meta objectForKey:kQSObjectPrimaryName];
     }
 	return name;
+    }
 }
 
 - (void)setName:(NSString *)newName {
+    @synchronized(self) {
     if (![name isEqualToString:newName]) {
+        if (!QSRankingValuesEqual(name ?: [meta objectForKey:kQSObjectPrimaryName], newName)) [self qs_invalidateRankingSnapshot];
         if ([newName length] > 255) newName = [newName substringToIndex:255];
         // ***warning  ** this should take first line only?
         name = newName;
@@ -734,6 +760,7 @@ NSSize QSMaxIconSize;
         } else {
             [meta removeObjectForKey:kQSObjectPrimaryName];
         }
+    }
     }
 }
 
@@ -783,20 +810,45 @@ NSSize QSMaxIconSize;
 }
 
 - (NSString *)label {
+    @synchronized(self) {
     if (!label) {
         [self setLabel:[meta objectForKey:kQSObjectAlternateName]];
     }
     return label;
+    }
 }
 
 - (void)setLabel:(NSString *)newLabel {
-	if (![newLabel isEqualToString:label]) {
+    @synchronized(self) {
+        NSString *previousLabel = label ?: [meta objectForKey:kQSObjectAlternateName];
+        if (!previousLabel.length || [previousLabel isEqualToString:[self name]]) previousLabel = nil;
         if (![newLabel length] || [newLabel isEqualToString:[self name]]) {
             newLabel = nil;
         }
+	if (!QSRankingValuesEqual(newLabel, label)) {
+        if (!QSRankingValuesEqual(newLabel, previousLabel)) [self qs_invalidateRankingSnapshot];
 		label = newLabel;
     }
     [self setObject:label forMeta:kQSObjectAlternateName];
+    }
+}
+
+- (NSArray *)qs_rankingStrings {
+    @synchronized(self) {
+        // Read stored built-in data directly: identifier/label getters may
+        // otherwise invoke handlers or write metadata as a side effect.
+        NSString *storedIdentifier = flags.noIdentifier ? nil : (identifier ?: [meta objectForKey:kQSObjectObjectID]);
+        if (!flags.noIdentifier && !storedIdentifier) return nil;
+        NSString *storedName = name ?: [meta objectForKey:kQSObjectPrimaryName];
+        NSString *storedLabel = label ?: [meta objectForKey:kQSObjectAlternateName];
+        if (!storedLabel.length || [storedLabel isEqualToString:storedName]) storedLabel = nil;
+        id context = [cache objectForKey:kAdditionalSearchContext];
+        if (![context isKindOfClass:[NSString class]]) context = nil;
+        return @[[storedName copy] ?: [NSNull null],
+                 [storedLabel copy] ?: [NSNull null],
+                 [context copy] ?: [NSNull null],
+                 [storedIdentifier copy] ?: [NSNull null]];
+    }
 }
 
 - (NSString *)kind {

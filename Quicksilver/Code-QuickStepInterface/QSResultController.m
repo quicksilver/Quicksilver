@@ -30,6 +30,11 @@
 
 NSMutableDictionary *kindDescriptions = nil;
 
+@interface QSResultController ()
+@property (nonatomic, weak) NSArray *mouseDownResults;
+@property (nonatomic) NSUInteger mouseDownSearchGeneration;
+@end
+
 @implementation QSResultController
 
 @synthesize resultTable=resultTable,currentResults,selectedItem,searchStringField;
@@ -578,7 +583,26 @@ NSMutableDictionary *kindDescriptions = nil;
 	}
 	return;
 }
+- (BOOL)canActivateTrackedResult {
+    return !focus.interactiveResultsStale && self.mouseDownResults &&
+        self.mouseDownResults == self.currentResults &&
+        self.mouseDownSearchGeneration == focus.interactiveSearchGeneration;
+}
+
+- (BOOL)tableView:(QSTableView *)tableView shouldTrackMouseDown:(NSEvent *)event {
+    // A second click must still refer to the results seen at the first click.
+    if (event.clickCount > 1) return [self canActivateTrackedResult];
+    self.mouseDownResults = focus.interactiveResultsStale ? nil : self.currentResults;
+    self.mouseDownSearchGeneration = focus.interactiveSearchGeneration;
+    return !focus.interactiveResultsStale;
+}
+
+- (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(NSInteger)row {
+    return !focus.interactiveResultsStale;
+}
+
 - (NSMenu *)tableView:(NSTableView*)tableView menuForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    if (focus.interactiveResultsStale || row < 0 || row >= (NSInteger)[[self currentResults] count]) return nil;
 	[tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(row ? row : 0)] byExtendingSelection:NO];
 
 	NSArray *array = [self currentResults];
@@ -588,11 +612,13 @@ NSMutableDictionary *kindDescriptions = nil;
 }
 
 - (BOOL)tableView:(NSTableView *)tv writeRows:(NSArray*)rows toPasteboard:(NSPasteboard*)pboard {
+    if (focus.interactiveResultsStale || rows.count == 0) return NO;
 	[[[self currentResults] objectAtIndex:[[rows objectAtIndex:0] integerValue]] putOnPasteboard:pboard];
 	return YES;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)aNotification {
+    if (focus.interactiveResultsStale) return;
 	if (aNotification && [aNotification object] != resultTable) return;
 
 	if (selectedResult != -1 && selectedResult != [resultTable selectedRow]) {
@@ -603,6 +629,7 @@ NSMutableDictionary *kindDescriptions = nil;
 }
 
 - (IBAction)tableViewAction:(id)sender {
+    if (![self canActivateTrackedResult]) return;
 	//NSLog(@"action %@ %d %d", sender, [sender clickedColumn] , [sender clickedRow]);
 	if ([sender clickedRow] == -1) {
 
@@ -622,6 +649,7 @@ NSMutableDictionary *kindDescriptions = nil;
 }
 
 - (IBAction)tableViewDoubleAction:(id)sender {
+    if (![self canActivateTrackedResult] || [sender clickedRow] < 0) return;
     [[focus controller] executeCommand:self];
 }
 @end

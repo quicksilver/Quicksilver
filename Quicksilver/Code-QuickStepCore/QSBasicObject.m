@@ -7,6 +7,7 @@
 //
 
 #import "QSBasicObject.h"
+#import "QSRankingPrivate.h"
 
 @implementation QSBasicObject
 #pragma mark Lifecycle
@@ -99,14 +100,46 @@
 - (Class)getRanker { return [QSDefaultObjectRanker class]; }
 
 - (NSObject <QSObjectRanker> *)ranker {
+    @synchronized(self) {
     if (!ranker)
         ranker = [[[self getRanker] alloc] initWithObject:self];
 	return ranker;
+    }
 }
 
 - (void)updateMnemonics {
+    @synchronized(self) {
     ranker = nil;
 	[self ranker];
+    }
+}
+
+- (NSArray *)qs_rankingStrings {
+    @synchronized(self) {
+        return @[[[self name] copy] ?: [NSNull null],
+                 [[self label] copy] ?: [NSNull null],
+                 [[self additionalSearchContext] copy] ?: [NSNull null],
+                 [[self identifier] copy] ?: [NSNull null]];
+    }
+}
+
+- (id)qs_backgroundRankingSnapshot {
+    @synchronized(self) {
+        if (!qs_cachedRankingSnapshot) {
+            NSArray *strings = [self qs_rankingStrings];
+            if (strings) qs_cachedRankingSnapshot = [QSDefaultObjectRanker immutableRankingSnapshotForStrings:strings];
+        }
+        return qs_cachedRankingSnapshot;
+    }
+}
+
+- (void)qs_invalidateRankingSnapshot {
+    @synchronized(self) {
+        if (qs_cachedRankingSnapshot || ranker) {
+            qs_cachedRankingSnapshot = nil;
+            QSAdvanceRankingRevision();
+        }
+    }
 }
 
 - (CGFloat)score { return 0.0f; }

@@ -165,11 +165,11 @@ static QSTaskViewer * _sharedInstance;
 //    NSLog(@"Removing task: %@", task);
 
 
-	// delay removing the task for 0.5s, so that the user can see
-	usleep(STOP_DELAY*1000000);
-	
-	QSGCDMainAsync(^{
+	// Keep completed tasks visible briefly without blocking input on the main thread.
+	QSGCDMainDelayed(STOP_DELAY, ^{
 		QSTaskViewController *removedController = self.taskControllers[task.identifier];
+		// A task with this identifier may have restarted during the delay.
+		if (task.isRunning || removedController.task != task) return;
 		[self.taskControllers removeObjectForKey:task.identifier];
 		[removedController.view removeFromSuperview];
 		[self updateTaskView];

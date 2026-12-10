@@ -34,6 +34,14 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 
 	NSMutableArray *_children;
     dispatch_queue_t scanQueue;
+    NSUInteger dirtyGeneration;
+    NSUInteger settingsGeneration;
+    NSDictionary *_scanSettingsSnapshot;
+    NSUInteger activeScanGeneration; // Accessed only on scanQueue.
+    BOOL preserveFailedScan;
+    BOOL watcherScanScheduled;
+    BOOL genericScanPending;
+    NSMutableDictionary<NSUUID *, void (^)(BOOL)> *scanRequests;
 }
 
 @property (getter=isScanning) BOOL scanning;
@@ -43,6 +51,11 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 - (NSString *)indexLocation;
 
 @end
+
+static void QSPerformEntryScanSync(dispatch_queue_t queue, QSCatalogEntry *entry, dispatch_block_t operation) {
+    if (dispatch_get_specific(kQueueCatalogEntry) == (__bridge void *)entry) operation();
+    else dispatch_sync(queue, operation);
+}
 
 @implementation QSCatalogEntry
 
@@ -80,6 +93,10 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
         return nil;
     }
 
+    _scanSettingsSnapshot = @{};
+    scanRequests = [NSMutableDictionary dictionary];
+    scanQueue = dispatch_queue_create("com.blacktree.Quicksilver.entry.scan", NULL);
+    dispatch_queue_set_specific(scanQueue, kQueueCatalogEntry, (__bridge void *)self, NULL);
     _children = [NSMutableArray array];
     _info = [NSMutableDictionary dictionary];
     _info[kItemID] = [NSString uniqueString];
@@ -97,6 +114,7 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
     NSDictionary *settings = _info[kItemSettings];
     if (settings)
         _info[kItemSettings] = settings.mutableCopy;
+    [self captureScanSettings];
 
     NSArray *childDicts = dict[kItemChildren];
     if (childDicts) {
@@ -107,9 +125,6 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
         self.children = newChildren;
     }
 
-    // create a serial dispatch queue to make scan processes serial for each catalog entry
-    scanQueue = dispatch_queue_create([[NSString stringWithFormat:@"QSCatalogEntry scanQueue: %@",[dict objectForKey:kItemID]] UTF8String], NULL);
-    dispatch_queue_set_specific(scanQueue, kQueueCatalogEntry, (__bridge void *)self, NULL);
 
 	return self;
 }
@@ -278,13 +293,14 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 }
 
 - (void)setEnabled:(BOOL)enabled {
+    @synchronized (self) { settingsGeneration++; }
 	if (self.isPreset) {
 		[[QSLibrarian sharedInstance] setPreset:self isEnabled:enabled];
 	} else {
 		self.info[kItemEnabled] = @(enabled);
 		if (enabled && self.contents.count == 0) {
-			[self scanForced:YES];
-		}
+            [self invalidateIndex:nil];
+        }
 	}
     [[NSNotificationCenter defaultCenter] postNotificationName:QSCatalogEntryChangedNotification object:self];
 	if (enabled && [self.source respondsToSelector:@selector(enableEntry:)]) {
@@ -569,30 +585,102 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 	return YES;
 }
 
-- (void)saveIndex {
-    QSGCDQueueSync(scanQueue, ^{
-#ifdef DEBUG
-        if (DEBUG_CATALOG) NSLog(@"saving index for %@", self);
-#endif
-
-        @try {
-			NSArray *contents = [self.contents copy];
-            NSArray *writeArray = [contents arrayByPerformingSelector:@selector(dictionaryRepresentation)];
-            [writeArray writeToFile:self.indexLocation atomically:YES];
+- (void)saveContents:(NSArray *)contents generation:(NSUInteger)generation {
+    NSString *destination = self.indexLocation;
+    NSString *temporary = [destination stringByAppendingPathExtension:NSUUID.UUID.UUIDString];
+    @try {
+        NSArray *objects = [contents arrayByPerformingSelector:@selector(dictionaryRepresentation)];
+        if (![objects writeToFile:temporary atomically:NO]) return;
+        // Serialization can take seconds. Only the final rename races settings changes.
+        @synchronized (self) {
+            if (generation == settingsGeneration && rename(temporary.fileSystemRepresentation, destination.fileSystemRepresentation) != 0) {
+                NSLog(@"Could not replace catalog index at %@: %s", destination, strerror(errno));
+            }
         }
-        @catch (NSException *exception) {
-            NSLog(@"Exception whilst saving catalog entry %@\ncontents: %@\nException: %@", self.name, self.contents, exception);
-        }
-    });
+    } @catch (NSException *exception) {
+        NSLog(@"Exception whilst saving catalog entry %@: %@", self.name, exception);
+    } @finally {
+        if (temporary) [NSFileManager.defaultManager removeItemAtPath:temporary error:nil];
+    }
 }
 
+- (void)saveIndex {
+    QSPerformEntryScanSync(scanQueue, self, ^{
+        NSUInteger generation;
+        NSArray *contents;
+        @synchronized (self) {
+            generation = self.isScanning ? self->activeScanGeneration : self->settingsGeneration;
+            contents = self.contents;
+        }
+        [self saveContents:contents generation:generation];
+    });
+}
 
 - (void)invalidateIndex:(NSNotification *)notif {
 #ifdef DEBUG
 	if (VERBOSE)
 		NSLog(@"Catalog Entry Invalidated: %@ (%@) %@", self, [notif object] , [notif name]);
 #endif
-	[self scanForced:YES];
+    if (self.isGroup) {
+        for (QSCatalogEntry *child in self.children) [child invalidateIndex:notif];
+    } else {
+        [self requestScanForToken:nil completion:nil];
+    }
+}
+
+- (void)cancelScanRequestForToken:(NSUUID *)token {
+    @synchronized (self) {
+        if (scanRequests[token]) {
+            [scanRequests removeObjectForKey:token];
+            settingsGeneration++;
+        }
+    }
+}
+
+- (void)requestScanForToken:(NSUUID *)token completion:(void (^)(BOOL))completion {
+    @synchronized (self) {
+        dirtyGeneration++;
+        if (!token) genericScanPending = YES;
+        if (token && completion) scanRequests[token] = [completion copy];
+        if (watcherScanScheduled) return;
+        watcherScanScheduled = YES;
+    }
+    [self enqueuePendingWatchScan];
+}
+
+// Private scheduling seam: tests can supply a controlled clock per entry.
+- (void)scheduleCoalescedWatchScan:(dispatch_block_t)operation {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), operation);
+}
+
+- (void)enqueuePendingWatchScan {
+    // Fixed from the first event, so continuous traffic cannot postpone it forever.
+    [self scheduleCoalescedWatchScan:^{
+        dispatch_async(self->scanQueue, ^{
+            NSUInteger generation;
+            @synchronized (self) {
+                if (!self->genericScanPending && !self->scanRequests.count) {
+                    self->watcherScanScheduled = NO;
+                    return;
+                }
+                self->genericScanPending = NO;
+                generation = self->dirtyGeneration;
+            }
+            BOOL success = self.isEnabled && !self.isSeparator && [self scanAndCache] != nil;
+            NSArray *completions = nil;
+            BOOL again;
+            @synchronized (self) {
+                again = generation != self->dirtyGeneration && (self->genericScanPending || self->scanRequests.count);
+                self->watcherScanScheduled = again;
+                if (!again) {
+                    completions = self->scanRequests.allValues;
+                    [self->scanRequests removeAllObjects];
+                }
+            }
+            for (void (^callback)(BOOL) in completions) callback(success);
+            if (again) [self enqueuePendingWatchScan];
+        });
+    }];
 }
 
 - (BOOL)indexIsValid {
@@ -600,7 +688,7 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 		return YES;
 	}
     __block BOOL isValid = YES;
-    QSGCDQueueSync(scanQueue, ^{
+    QSPerformEntryScanSync(scanQueue, self, ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:QSCatalogEntryIsIndexingNotification object:self];
         NSFileManager *manager = NSFileManager.defaultManager;
         NSString *indexLocation = self.indexLocation;
@@ -668,34 +756,45 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
     return YES;
 }
 
-- (NSArray *)scanAndCache {
-    if (self.isScanning) {
-#ifdef DEBUG
-		if (VERBOSE) NSLog(@"%@ is already being scanned", self.name);
-#endif
-		return nil;
-	} else {
-        __block NSArray *itemContents = nil;
-		self.scanning = YES;
-        QSGCDQueueSync(scanQueue, ^{
-			// Use a serial queue to do the actual scanning. Ensures that a catalog entry cannot be scanned multiple times at the same time.
-            itemContents = [self scannedObjects];
-		});
-		[self willChangeValueForKey:@"self"];
-		NSString *ID = self.identifier;
-		if (itemContents && ID) {
-			self.contents = itemContents;
-			if (self.canBeIndexed) {
-				[self saveIndex];
-			}
-		} else if (ID) {
-			self.contents = nil;
-		}
-		[self didChangeValueForKey:@"self"];
-		self.scanning = NO;
-		[[NSNotificationCenter defaultCenter] postNotificationName:QSCatalogEntryIndexedNotification object:self];
-		return itemContents;
+- (void)preserveContentsOnScanFailure {
+    if (dispatch_get_specific(kQueueCatalogEntry) == (__bridge void *)self && self.isScanning) {
+        preserveFailedScan = YES;
     }
+}
+
+- (NSArray *)scanAndCache {
+    if (self.isScanning) return nil;
+    if (NSThread.isMainThread) [self captureScanSettings];
+    __block NSArray *itemContents = nil;
+    QSPerformEntryScanSync(scanQueue, self, ^{
+        if (self.isScanning) return;
+        NSUInteger generation;
+        @synchronized (self) { generation = self->settingsGeneration; }
+        self->activeScanGeneration = generation;
+        self.scanning = YES;
+        self->preserveFailedScan = NO;
+        @try {
+            NSArray *objects = [self scannedObjects];
+            @synchronized (self) {
+                if (generation != self->settingsGeneration) return;
+                itemContents = objects;
+                if (self.identifier && (objects || !self->preserveFailedScan)) {
+                    [self willChangeValueForKey:@"self"];
+                    self.contents = objects;
+                    [self didChangeValueForKey:@"self"];
+                }
+            }
+            if (objects && self.identifier && self.canBeIndexed) [self saveIndex];
+        } @finally {
+            self.scanning = NO;
+        }
+        @synchronized (self) {
+            if (generation != self->settingsGeneration) { itemContents = nil; return; }
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:QSCatalogEntryIndexedNotification object:self
+                                                        userInfo:@{@"success": @(itemContents != nil)}];
+    });
+    return itemContents;
 }
 
 - (void)scanForced:(BOOL)force {
@@ -731,7 +830,7 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 }
 
 - (void)setContents:(NSArray *)newContents {
-	_contents = [newContents copy];
+    @synchronized (self) { _contents = [newContents copy]; }
 }
 
 - (NSArray *)contentsScanIfNeeded:(BOOL)canScan {
@@ -746,21 +845,37 @@ NSString *const QSCatalogEntryInvalidatedNotification = @"QSCatalogEntryInvalida
 		return [childObjects allObjects];
 	}
 
-	if (!_contents && canScan)
-		return [self scanAndCache];
-
-	return _contents;
+    NSArray *contents;
+    @synchronized (self) { contents = _contents; }
+    if (!contents && canScan) return [self scanAndCache];
+    return contents;
 }
 
 - (NSArray *)enabledContents
 {
-    NSIndexSet *enabled = [[self contents] indexesOfObjectsWithOptions:NSEnumerationConcurrent passingTest:^BOOL(QSObject *obj, NSUInteger idx, BOOL *stop) {
+    NSArray *contents = self.contents;
+    NSIndexSet *enabled = [contents indexesOfObjectsWithOptions:NSEnumerationConcurrent passingTest:^BOOL(QSObject *obj, NSUInteger idx, BOOL *stop) {
         return ![QSLib itemIsOmitted:obj];
     }];
-    return [[self contents] objectsAtIndexes:enabled];
+    return [contents objectsAtIndexes:enabled];
+}
+
+- (void)captureScanSettings {
+    NSDictionary *settings = self.sourceSettings;
+    @synchronized (self) {
+        if (![_scanSettingsSnapshot isEqual:settings]) {
+            _scanSettingsSnapshot = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (__bridge CFPropertyListRef)settings, kCFPropertyListImmutable));
+            settingsGeneration++;
+        }
+    }
+}
+
+- (NSDictionary *)scanSettingsSnapshot {
+    @synchronized (self) { return _scanSettingsSnapshot; }
 }
 
 - (void)refresh:(BOOL)rescan {
+    [self captureScanSettings];
     self.info[kItemModificationDate] = @([NSDate timeIntervalSinceReferenceDate]);
     [[NSNotificationCenter defaultCenter] postNotificationName:QSCatalogEntryChangedNotification object:self];
     if (rescan) [self scanAndCache];
