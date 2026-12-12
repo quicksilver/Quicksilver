@@ -648,39 +648,32 @@ static void QSPerformEntryScanSync(dispatch_queue_t queue, QSCatalogEntry *entry
     [self enqueuePendingWatchScan];
 }
 
-// Private scheduling seam: tests can supply a controlled clock per entry.
-- (void)scheduleCoalescedWatchScan:(dispatch_block_t)operation {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), operation);
-}
-
 - (void)enqueuePendingWatchScan {
-    // Fixed from the first event, so continuous traffic cannot postpone it forever.
-    [self scheduleCoalescedWatchScan:^{
-        dispatch_async(self->scanQueue, ^{
-            NSUInteger generation;
-            @synchronized (self) {
-                if (!self->genericScanPending && !self->scanRequests.count) {
-                    self->watcherScanScheduled = NO;
-                    return;
-                }
-                self->genericScanPending = NO;
-                generation = self->dirtyGeneration;
+    dispatch_block_t scan = dispatch_block_create_with_qos_class(0, QOS_CLASS_UTILITY, 0, ^{
+        NSUInteger generation;
+        @synchronized (self) {
+            if (!self->genericScanPending && !self->scanRequests.count) {
+                self->watcherScanScheduled = NO;
+                return;
             }
-            BOOL success = self.isEnabled && !self.isSeparator && [self scanAndCache] != nil;
-            NSArray *completions = nil;
-            BOOL again;
-            @synchronized (self) {
-                again = generation != self->dirtyGeneration && (self->genericScanPending || self->scanRequests.count);
-                self->watcherScanScheduled = again;
-                if (!again) {
-                    completions = self->scanRequests.allValues;
-                    [self->scanRequests removeAllObjects];
-                }
+            self->genericScanPending = NO;
+            generation = self->dirtyGeneration;
+        }
+        BOOL success = self.isEnabled && !self.isSeparator && [self scanAndCache] != nil;
+        NSArray *completions = nil;
+        BOOL again;
+        @synchronized (self) {
+            again = generation != self->dirtyGeneration && (self->genericScanPending || self->scanRequests.count);
+            self->watcherScanScheduled = again;
+            if (!again) {
+                completions = self->scanRequests.allValues;
+                [self->scanRequests removeAllObjects];
             }
-            for (void (^callback)(BOOL) in completions) callback(success);
-            if (again) [self enqueuePendingWatchScan];
-        });
-    }];
+        }
+        for (void (^callback)(BOOL) in completions) callback(success);
+        if (again) [self enqueuePendingWatchScan];
+    });
+    dispatch_async(scanQueue, scan);
 }
 
 - (BOOL)indexIsValid {
