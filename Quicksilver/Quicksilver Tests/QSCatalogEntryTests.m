@@ -362,12 +362,16 @@
 }
 - (void)testContentOnlyWritesDoNotContinuouslyRescanCatalog {
     NSString *root = [self temporaryTree];
-    NSString *file = [root stringByAppendingPathComponent:@"existing"];
-    XCTAssertTrue([NSFileManager.defaultManager createFileAtPath:file contents:[NSData data] attributes:nil]);
     QSCatalogEntry *entry = [self recursiveEntry:root];
-    XCTestExpectation *initial = [self expectEntry:entry includesPath:file];
+    XCTestExpectation *initial = [self expectEntry:entry includesPath:root];
     [entry enableWatching];
     [self waitForExpectations:@[initial] timeout:10];
+    // Create the file in place. An atomic write adds a temporary sibling and a rename
+    // whose events can arrive during the content-only measurement.
+    NSString *file = [root stringByAppendingPathComponent:@"existing"];
+    XCTestExpectation *added = [self expectEntry:entry includesPath:file];
+    XCTAssertTrue([NSData.data writeToFile:file atomically:NO]);
+    [self waitForExpectations:@[added] timeout:10];
     NSObject *counterLock = [NSObject new];
     __block NSUInteger followups = 0;
     id observer = [NSNotificationCenter.defaultCenter addObserverForName:QSCatalogEntryIndexedNotification object:entry queue:nil usingBlock:^(NSNotification *note) {
@@ -375,6 +379,7 @@
     }];
     [self addTeardownBlock:^{ [NSNotificationCenter.defaultCenter removeObserver:observer]; }];
     NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:file];
+    XCTAssertNotNil(handle);
     for (NSUInteger i = 0; i < 100; i++) [handle writeData:[@"content" dataUsingEncoding:NSUTF8StringEncoding]];
     [handle closeFile];
     XCTestExpectation *window = [self expectationWithDescription:@"content event observation window"];
