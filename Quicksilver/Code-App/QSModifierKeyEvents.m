@@ -80,9 +80,6 @@ BOOL capsLockIsOn = NO;
         // return the event as is, incase anywhere else wants to use it (e.g. QSSearchObjectView.m:flagsChanged - to show alternate actions)
         return theEvent;
     }];
-    
-    
-    
      // Any real key pressed while a modifier is held cancels the tap (e.g. Cmd+C never opens QS)
     [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^(NSEvent *theEvent) {
         [[modifierKeyEvents allValues] makeObjectsPerformSelector:@selector(resetTimesKeysPressed:) withObject:nil];
@@ -91,9 +88,7 @@ BOOL capsLockIsOn = NO;
         [[modifierKeyEvents allValues] makeObjectsPerformSelector:@selector(resetTimesKeysPressed:) withObject:nil];
         return theEvent;
     }];
-    
 }
-
 
 + (void)initialize {
 	capsLockIsOn = ([NSEvent modifierFlags] & NSEventModifierFlagCapsLock) == NSEventModifierFlagCapsLock;
@@ -150,7 +145,7 @@ BOOL capsLockIsOn = NO;
 
         self.timesKeysPressed += 1;
 
-        double window = 0.3;
+        double window = 0.2;
         [self performSelector:@selector(resetTimesKeysPressed:) withObject:nil afterDelay:window extend:YES];
 
         // Workaround: CapsLock does not generate keyUp events -> simulate keyUp right after keyDown.
