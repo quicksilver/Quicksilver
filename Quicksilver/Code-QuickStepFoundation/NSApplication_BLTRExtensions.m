@@ -227,6 +227,6 @@
 }
 
 + (BOOL)isSequoia {
-	return [NSApplication macOSXMajorVersion] >= 14;
+	return [NSApplication macOSXMajorVersion] >= 15;
 }
 @end
