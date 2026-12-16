@@ -229,4 +229,8 @@
 + (BOOL)isSequoia {
 	return [NSApplication macOSXMajorVersion] >= 15;
 }
+
++ (BOOL)isTahoe {
+	return [NSApplication macOSXMajorVersion] >= 26;
+}
 @end
