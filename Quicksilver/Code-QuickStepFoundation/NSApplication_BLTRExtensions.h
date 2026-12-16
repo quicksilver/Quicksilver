@@ -171,4 +171,11 @@ typedef NSInteger QSApplicationLaunchStatusFlags;
  @returns YES, if 15+. NO otherwise
  */
 + (BOOL)isSequoia;
+
+/**
+ Checks, if system is at least macOS 26 (Tahoe))
+
+ @returns YES, if 26+. NO otherwise
+ */
++ (BOOL)isTahoe;
 @end
