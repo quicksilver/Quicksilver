@@ -13,7 +13,7 @@
 
 /**
  * Returns the valid path for an SFL file.
- * Tries .sfl3, .sfl2, and .sfl extensions in order.
+ * Tries .sfl4, .sfl3, .sfl2, and .sfl extensions in order.
  * @return NSString path, or nil if no valid file exists
  */
 - (NSString *)validPathForSfl:(NSString *)sflPath
@@ -22,9 +22,9 @@
 	// Strip any existing .sfl* extension
 	basePath = [basePath stringByDeletingPathExtension];
 
-	// Try extensions in order: .sfl3, .sfl2, .sfl
+	// Try extensions in order: .sfl4, .sfl3, .sfl2, .sfl
 	NSFileManager *manager = [NSFileManager defaultManager];
-	NSArray *extensions = @[@".sfl3", @".sfl2", @".sfl"];
+	NSArray *extensions = @[@".sfl4", @".sfl3", @".sfl2", @".sfl"];
 	for (NSString *ext in extensions) {
 		NSString *testPath = [basePath stringByAppendingString:ext];
 		BOOL isDir = NO;
@@ -76,7 +76,7 @@
 	}
 
 	// Parse based on file extension: sfl2 and sfl3 use bookmark data, sfl uses SFLListItem
-	if ([extension isEqualToString:@"sfl2"] || [extension isEqualToString:@"sfl3"]) {
+	if ([extension isEqualToString:@"sfl2"] || [extension isEqualToString:@"sfl3"] || [extension isEqualToString:@"sfl4"]) {
 		return [sflData[kItems] arrayByEnumeratingArrayUsingBlock:^id(NSDictionary *item) {
 			// Bookmark data might be direct NSData or wrapped in a dictionary with NS.data key
 			id bookmarkValue = item[@"Bookmark"];
