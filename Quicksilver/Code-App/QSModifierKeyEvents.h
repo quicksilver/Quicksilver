@@ -22,6 +22,7 @@ extern NSUInteger lastModifiers;
 
 	@private
     uint32_t pressedKeyDownCount;
+    NSTimer *keyPollTimer;
 
 }
 

@@ -856,6 +856,8 @@ static QSController *defaultController = nil;
 		[contactsButton setEnabled:!hasContacts];
 		[calendarsButton setEnabled:!hasCalendars || !hasReminders];
 		[screenshotButton setEnabled:!hasScreenshot];
+		// optional: only needed for modifier-only activation (see QSModifierKeyEvents.m), so it never keeps this window open
+		[inputMonitoringButton setEnabled:!CGPreflightListenEventAccess()];
 
 		[closeAccessibilityWindowButton setEnabled:(hasAccessibility && hasFullDisk)];
 		
@@ -909,6 +911,13 @@ static QSController *defaultController = nil;
 						[MPPermissionsKit requestAuthorizationForPermissionType:MPPermissionTypeReminders withCompletion:^(MPAuthorizationStatus status) {
 						}];
 				}];
+		} else if (sender == inputMonitoringButton) {
+				// The first call shows the system prompt and adds Quicksilver to the Input Monitoring list.
+				// After that it does nothing, so open the settings pane for the user to switch it on.
+				if (!CGRequestListenEventAccess()) {
+						NSString *urlString = @"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+						[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:urlString]];
+				}
 		} else if (sender == screenshotButton) {
 				hasClickedScreenshotButton = YES;
 				if ([NSApplication isBigSur]) {
