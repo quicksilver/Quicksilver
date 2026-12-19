@@ -41,6 +41,14 @@
 #define KeySpace	0x31
 #define KeyTabs		0x30
 
+@interface QSInterfaceController ()
+@property (nonatomic) NSUInteger indirectRequestID;
+@property (nonatomic) NSUInteger commandContextRevision;
+@property (nonatomic) NSUInteger indirectSelectionRevision;
+@property (nonatomic) NSUInteger deferredCommandID;
+@property (nonatomic, copy) BOOL (^deferredCommandIsCurrent)(void);
+@end
+
 @implementation QSInterfaceController
 
 + (void)initialize {
@@ -192,6 +200,9 @@
 }
 
 - (void)willHideMainWindow:(id)sender {
+    [dSelector invalidateInteractiveSearch];
+    self.commandContextRevision++;
+    self.deferredCommandIsCurrent = nil;
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kSuppressHotKeysInCommand]) {
 //		CGSConnection conn = _CGSDefaultConnection();
 //		CGSSetGlobalHotKeyOperatingMode(conn, CGSGlobalHotKeyEnable);
@@ -349,9 +360,20 @@
 }
 
 - (void)updateIndirectObjectsWithCompletion:(void (^)(void))completion {
+    [self requestIndirectObjectsWithCompletion:^(BOOL applied) {
+        if (completion) completion();
+    }];
+}
+
+- (void)requestIndirectObjectsWithCompletion:(void (^)(BOOL applied))completion {
+    NSUInteger requestID = ++self.indirectRequestID;
+    NSUInteger contextRevision = self.commandContextRevision;
+    NSUInteger selectionRevision = self.indirectSelectionRevision;
+    NSUInteger queryGeneration = dSelector.interactiveSearchGeneration;
+
     // Don't update the indirect objects if this is a 'silent' update.
     if ([aSelector updatesSilently]) {
-        if (completion) completion();
+        completion(YES);
         return;
     }
     QSAction *aObj = [aSelector objectValue];
@@ -359,8 +381,8 @@
 
     // Capture UI state on the main thread before dispatching
     QSObject *directObject = [[dSelector objectValue] resolvedObject];
-    NSString *actionIdentifier = [aObj identifier];
-    NSArray *indirectTypes = [aObj indirectTypes];
+    NSString *actionIdentifier = [[aObj identifier] copy];
+    NSArray *indirectTypes = [[aObj indirectTypes] copy];
     BOOL hasProvider = (actionProvider && [actionProvider respondsToSelector:@selector(validIndirectObjectsForAction:directObject:)]);
 
     // Perform on background thread to avoid blocking main thread and prevent deadlock
@@ -376,20 +398,26 @@
         // attempt to get valid indirects from the action's 'indirectTypes'
         if (!indirects && indirectTypes) {
             NSMutableArray *indirectsForAllTypes = [[NSMutableArray alloc] initWithCapacity:0];
-            [indirectTypes enumerateObjectsWithOptions:NSEnumerationConcurrent usingBlock:^(NSString *eachType, NSUInteger idx, BOOL *stop) {
+            for (NSString *eachType in indirectTypes) {
                 [indirectsForAllTypes addObjectsFromArray:[QSLib scoredArrayForType:eachType]];
-            }];
+            }
             if ([indirectsForAllTypes count]) {
                 indirects = [indirectsForAllTypes copy];
             }
         }
 
-        NSArray *finalIndirects = indirects;
-        // Update UI on main thread
+        NSArray *finalIndirects = [indirects copy];
         QSGCDMainAsync(^{
-            [self updateControl:self->iSelector withArray:finalIndirects];
-            [self->iSelector setSearchMode:(finalIndirects ? SearchFilter : SearchFilterAll)];
-            if (completion) completion();
+            BOOL current = requestID == self.indirectRequestID &&
+                contextRevision == self.commandContextRevision &&
+                selectionRevision == self.indirectSelectionRevision &&
+                queryGeneration == self->dSelector.interactiveSearchGeneration &&
+                !self->dSelector.interactiveResultsStale;
+            if (current) {
+                [self updateControl:self->iSelector withArray:finalIndirects];
+                [self->iSelector setSearchMode:(finalIndirects ? SearchFilter : SearchFilterAll)];
+            }
+            completion(current);
         });
     });
 }
@@ -458,8 +486,10 @@
 - (void)searchObjectChanged:(NSNotification*)notif {
 	[[self window] disableFlushWindow];
 	if ([notif object] == dSelector) {
+        self.commandContextRevision++;
         [self updateActions];
 	} else if ([notif object] == aSelector) {
+        self.commandContextRevision++;
         QSAction *obj = [aSelector objectValue];
         if (!obj) {
             [iSelector setObjectValue:nil];
@@ -477,6 +507,7 @@
         // it becomes nil (so the 3rd pane is hidden when actions are cleared)
         [self updateViewLocations];
     } else if ([notif object] == iSelector) {
+        self.indirectSelectionRevision++;
         [self updateViewLocations];
     }
 	[[self window] enableFlushWindow];
@@ -593,24 +624,36 @@
 
 #pragma mark -
 #pragma mark Command Execution
-- (void)executeCommandThreaded {
+- (QSCommand *)commandForCurrentSelection {
+    QSAction *action = [aSelector objectValue];
+    QSObject *directObject = [dSelector objectValue];
+    QSObject *indirectObject = [iSelector objectValue];
+    if ([directObject isKindOfClass:[QSRankedObject class]]) {
+        directObject = [(QSRankedObject *)directObject object];
+    }
+    if ([indirectObject isKindOfClass:[QSRankedObject class]]) {
+        indirectObject = [(QSRankedObject *)indirectObject object];
+    }
+    if (![dSelector hasCurrentSearchSelection]) return nil;
+    return [QSCommand commandWithDirectObject:directObject actionObject:action indirectObject:indirectObject];
+}
+
+- (void)executePreparedCommand:(QSCommand *)command {
     @autoreleasepool {
 #ifdef DEBUG
         NSDate *startDate = [NSDate date];
 #endif
-        QSAction *action = [aSelector objectValue];
-        QSObject *dObject = [dSelector objectValue];
-        QSObject *iObject = [iSelector objectValue];
-        if( [dObject isKindOfClass:[QSRankedObject class]] )
-            dObject = [(QSRankedObject*)dObject object];
-        if( [iObject isKindOfClass:[QSRankedObject class]] )
-            iObject = [(QSRankedObject*)iObject object];
-        QSCommand *command = [QSCommand commandWithDirectObject:dObject actionObject:action indirectObject:iObject];
         [command execute];
 #ifdef DEBUG
-        if (VERBOSE) NSLog(@"Command executed (%ldms) ", (long)(-[startDate timeIntervalSinceNow] *1000));
+        if (VERBOSE) NSLog(@"Command executed (%ldms)", (long)(-[startDate timeIntervalSinceNow] * 1000));
 #endif
     }
+}
+
+- (void)executeCommandThreaded {
+    __block QSCommand *command;
+    QSGCDMainSync(^{ command = [self commandForCurrentSelection]; });
+    [self executePreparedCommand:command];
 }
 
 - (void)executePartialCommand:(NSArray *)array {
@@ -640,6 +683,20 @@
 }
 
 - (void)executeCommand:(id)sender cont:(BOOL)cont encapsulate:(BOOL)encapsulate {
+    if (dSelector.interactiveResultsStale || dSelector.interactiveSearchPending) {
+        __weak QSInterfaceController *weakSelf = self;
+        if ([dSelector deferUntilSearchSettles:^{
+            QSInterfaceController *controller = weakSelf;
+            [controller executeCommand:controller cont:cont encapsulate:encapsulate];
+        } execution:YES]) return;
+    }
+    if (![dSelector hasCurrentSearchSelection]) {
+        NSBeep();
+        return;
+    }
+    if (self.deferredCommandIsCurrent && self.deferredCommandIsCurrent()) return;
+    self.deferredCommandIsCurrent = nil;
+
 	if ([actionsUpdateTimer isValid]) {
 		[actionsUpdateTimer fire];
 	}
@@ -659,9 +716,26 @@
 			// Indirect is needed but not yet available — the async update from
 			// searchObjectChanged: may not have completed yet. Explicitly fetch
 			// indirects and execute once they're ready.
-			[self updateIndirectObjectsWithCompletion:^{
-				[self performExecuteAction:action argumentCount:argumentCount cont:cont encapsulate:encapsulate];
-			}];
+            NSUInteger commandID = ++self.deferredCommandID;
+            NSUInteger contextRevision = self.commandContextRevision;
+            NSUInteger selectionRevision = self.indirectSelectionRevision;
+            NSUInteger queryGeneration = dSelector.interactiveSearchGeneration;
+            __weak QSInterfaceController *weakSelf = self;
+            self.deferredCommandIsCurrent = ^BOOL{
+                QSInterfaceController *controller = weakSelf;
+                return controller && contextRevision == controller.commandContextRevision &&
+                    selectionRevision == controller.indirectSelectionRevision &&
+                    queryGeneration == controller->dSelector.interactiveSearchGeneration;
+            };
+            [self requestIndirectObjectsWithCompletion:^(BOOL applied) {
+                if (commandID != self.deferredCommandID) return;
+                self.deferredCommandIsCurrent = nil;
+                if (applied && contextRevision == self.commandContextRevision &&
+                    queryGeneration == self->dSelector.interactiveSearchGeneration &&
+                    action == [self->aSelector objectValue]) {
+                    [self performExecuteAction:action argumentCount:argumentCount cont:cont encapsulate:encapsulate];
+                }
+            }];
 			return;
 		}
 	}
@@ -683,10 +757,12 @@
 		[QSExec noteIndirect:[iSelector objectValue] forAction:action];
 	}
 
+    QSCommand *command = [self commandForCurrentSelection];
+    if (!command) return;
 	// add the object being executed to the history
 	[dSelector updateHistory];
 	// make sure to save mnemonics before interface is closed. Closing the interface clears the search string so they must be saved before this
-	[QSHist addCommand:[self currentCommand]];
+	[QSHist addCommand:command];
 	[dSelector saveMnemonic];
 	[aSelector saveMnemonic];
 	if (argumentCount == 2) {
@@ -694,21 +770,21 @@
 	}
 
 	if (encapsulate) {
-		[self encapsulateCommand];
+		[self encapsulatePreparedCommand:command];
 		return;
 	}
 	if (!cont) {
 		// this ensures the interface is hidden before an action is run e.g. the 'capture screen region' and 'type text' actions needs this
 		[self hideMainWindowFromExecution:self]; // *** this should only hide if no result comes in like 2 seconds
 	}
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kExecuteInThread] && [[self currentCommand] canThread]) {
+	if ([[NSUserDefaults standardUserDefaults] boolForKey:kExecuteInThread] && [command canThread]) {
         QSGCDAsync(^{
-            [self executeCommandThreaded];
+            [self executePreparedCommand:command];
         });
     } else {
         // action can only be run on main thread
         QSGCDMainSync(^{
-            [self executeCommandThreaded];
+            [self executePreparedCommand:command];
         });
     }
 	if (cont) {
@@ -717,10 +793,13 @@
 }
 
 - (void)encapsulateCommand {
+    [self encapsulatePreparedCommand:[self commandForCurrentSelection]];
+}
+
+- (void)encapsulatePreparedCommand:(QSCommand *)commandObject {
 #ifdef DEBUG
 	if (VERBOSE) NSLog(@"Encapsulating Command");
 #endif
-	QSCommand *commandObject = [self currentCommand];
     
 	[self selectObject:commandObject];
 	[self actionActivate:commandObject];
@@ -784,6 +863,10 @@
 }
 
 - (IBAction)shortCircuit:(id)sender {
+    __weak QSInterfaceController *weakSelf = self;
+    if ([dSelector deferUntilSearchSettles:^{
+        [weakSelf shortCircuit:sender];
+    } execution:NO]) return;
 	[self fireActionUpdateTimer];
 	NSArray *array = [aSelector resultArray];
     

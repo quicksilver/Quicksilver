@@ -84,7 +84,7 @@ typedef NS_ENUM(NSUInteger, QSSearchMode) {
 
 }
 
-@property (copy) NSArray *sourceArray; // The original source array for searches
+@property (nonatomic, copy) NSArray *sourceArray; // The original source array for searches
 @property (copy) NSArray *searchArray; // Interim array for searching smaller and smaller pieces
 @property (strong) NSMutableArray *resultArray; // Final filtered array for current search string
 
@@ -170,10 +170,23 @@ typedef NS_ENUM(NSUInteger, QSSearchMode) {
 - (IBAction)sortByName:(id)sender;
 - (void)reloadResultTable;
 - (BOOL)executeText:(NSEvent *)theEvent;
+/// The command window's direct pane publishes asynchronously. Other search views publish before returning.
 - (void)performSearchFor:(NSString *)string from:(id)sender;
 - (IBAction)hideResultView:sender;
 - (BOOL)handleBoundKey:(NSEvent *)theEvent;
 - (IBAction)updateResultView:sender;
+
+/// Main-thread state for interactive direct-pane searches. A stale row cannot be activated.
+@property (nonatomic, readonly) NSUInteger interactiveSearchGeneration;
+@property (nonatomic, readonly) BOOL interactiveSearchPending;
+/// The committed query while ranking is pending, for display and accessibility.
+@property (nonatomic, readonly) NSString *pendingSearchDisplayString;
+@property (nonatomic, readonly) BOOL interactiveResultsStale;
+/// Checks that a selected catalog result survived a ranking revision change.
+- (BOOL)hasCurrentSearchSelection;
+/// Returns YES when the operation was queued for a match or consumed for a stale selection.
+- (BOOL)deferUntilSearchSettles:(dispatch_block_t)operation execution:(BOOL)execution;
+- (void)invalidateInteractiveSearch;
 
 - (void)partialStringChanged;
 - (void)reset:(id)sender;

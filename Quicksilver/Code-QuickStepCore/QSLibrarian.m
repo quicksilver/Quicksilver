@@ -1,4 +1,5 @@
 #import "QSLibrarian.h"
+#import "QSCatalogSearchIndex.h"
 #import "QSMnemonics.h"
 #import "QSNotifications.h"
 
@@ -24,12 +25,123 @@ QSLibrarian *QSLib = nil;
 static CGFloat searchSpeed = 0.0;
 #endif
 
-@interface QSLibrarian ()
+@interface QSLibrarian () {
+    QSCatalogSearchIndex *_searchIndex;
+    uint64_t _searchIndexRevision;
+    uint64_t _searchIndexContentRevision;
+    uint64_t _editsContentRevision;
+    NSMutableArray<NSArray *> *_indexEdits;
+    BOOL _preparingSearchIndex;
+}
 
 @property (retain) QSTask *scanTask;
 @end
 
 @implementation QSLibrarian
+@synthesize objectDictionary = _objectDictionary;
+
+- (uint64_t)rankingRevision { return QSCurrentRankingRevision(); }
+
+- (NSMutableDictionary *)objectDictionary {
+    @synchronized(self) { return _objectDictionary; }
+}
+
+- (void)setObjectDictionary:(NSMutableDictionary *)dictionary {
+    @synchronized(self) {
+        _objectDictionary = dictionary;
+        QSAdvanceRankingRevision();
+    }
+    [self scheduleCatalogSearchIndex];
+}
+
+// Build after catalog updates settle. Searches remain available during
+// construction and never wait for an index lock while another thread builds.
+- (void)scheduleCatalogSearchIndex {
+    @synchronized(self) {
+        if (_preparingSearchIndex || _searchIndexRevision == self.rankingRevision ||
+            (!_searchIndex && _objectDictionary.count < 4096)) return;
+        _preparingSearchIndex = YES;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        // Initializing the preference-selected ranker may load a plugin.
+        [QSDefaultObjectRanker class];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            [self prepareCatalogSearchIndex];
+            @synchronized(self) { self->_preparingSearchIndex = NO; }
+            [self scheduleCatalogSearchIndex];
+        });
+    });
+}
+
+// Called under the librarian lock immediately after changing one dictionary
+// entry. A gap in the content stamp could include an unrelated rename or a
+// bulk replacement, so only consecutive, fully described edits can be reused.
+- (void)recordReplacementOf:(id)old with:(id)new previousRevision:(uint64_t)before {
+    uint64_t after = QSCurrentCatalogContentRevision();
+    uint64_t base = _indexEdits ? _editsContentRevision : _searchIndexContentRevision;
+    if (_searchIndex && before == base && after == before + 1 && _indexEdits.count < 64) {
+        if (!_indexEdits) _indexEdits = [NSMutableArray array];
+        [_indexEdits addObject:@[old ?: NSNull.null, new ?: NSNull.null]];
+        _editsContentRevision = after;
+    } else {
+        _indexEdits = nil;
+    }
+}
+
+- (QSCatalogSearchIndex *)currentCatalogSearchIndex {
+    QSCatalogSearchIndex *index;
+    NSArray *edits = nil;
+    uint64_t revision = self.rankingRevision, content = QSCurrentCatalogContentRevision();
+    @synchronized(self) {
+        index = _searchIndex;
+        if (!index || (_searchIndexRevision == revision && _searchIndexContentRevision == content)) return index;
+        if (_searchIndexContentRevision != content) {
+            if (!_indexEdits || _editsContentRevision != content) return nil;
+            edits = [_indexEdits copy];
+        }
+    }
+    // Existing learned identifiers already go through live mnemonic scoring.
+    if (![index coversCurrentMnemonics]) return nil;
+    if (edits) index = [index indexByApplyingChanges:edits];
+    @synchronized(self) {
+        if (!index || revision != self.rankingRevision || content != QSCurrentCatalogContentRevision()) return nil;
+        // Another request may already have installed the same revision. Keep
+        // its index identity so accepted prefix results can be refined directly.
+        if (_searchIndexRevision != revision || _searchIndexContentRevision != content) {
+            _searchIndex = index;
+            _searchIndexRevision = revision;
+            _searchIndexContentRevision = content;
+            _indexEdits = nil;
+        }
+        return _searchIndex;
+    }
+}
+
+- (void)prepareCatalogSearchIndex {
+    if ([self currentCatalogSearchIndex]) return;
+    BOOL useDefaultRanker = [QSDefaultObjectRanker usesDefaultStringRanker];
+    uint64_t revision = self.rankingRevision, content = QSCurrentCatalogContentRevision();
+    NSArray *objects = [self.objectDictionary allValues];
+    NSSet *omitted;
+    @synchronized(self) { omitted = [omittedIDs copy] ?: [NSSet set]; }
+    BOOL (^changed)(void) = ^BOOL{ return revision != self.rankingRevision || content != QSCurrentCatalogContentRevision(); };
+    QSCatalogSearchIndex *index = nil;
+    @try {
+        if (objects.count >= 4096 && useDefaultRanker) {
+            index = [[QSCatalogSearchIndex alloc] initWithObjects:objects omitted:omitted cancellation:changed];
+        }
+    } @catch (NSException *exception) {
+        NSLog(@"Catalog search index unavailable (%@)", exception.name);
+    }
+    @synchronized(self) {
+        if (!changed()) {
+            _searchIndex = index;
+            _searchIndexRevision = revision;
+            _searchIndexContentRevision = content;
+            _indexEdits = nil;
+        }
+    }
+}
 
 + (id)sharedInstance {
 	if (!QSLib) QSLib = [[[self class] allocWithZone:nil] init];
@@ -64,7 +176,7 @@ static CGFloat searchSpeed = 0.0;
 		}
 		[QSLibrarian createDirectories];
 		enabledPresetsDictionary = [[NSMutableDictionary alloc] init];
-		_objectDictionary = [[NSMutableDictionary alloc] init];
+		_objectDictionary = [[QSThreadSafeMutableDictionary alloc] init];
 
 		//Initialize Variables
 		appSearchArrays = nil;
@@ -194,7 +306,10 @@ static CGFloat searchSpeed = 0.0;
 	NSMutableDictionary *catalogStorage = [NSMutableDictionary dictionaryWithContentsOfFile:[pCatalogSettings stringByStandardizingPath]];
 
 	[enabledPresetsDictionary addEntriesFromDictionary:[catalogStorage objectForKey:@"enabledPresets"]];
-	omittedIDs = [NSMutableSet setWithArray:[catalogStorage objectForKey:@"omittedItems"]];
+    @synchronized(self) {
+        omittedIDs = [NSMutableSet setWithArray:[catalogStorage objectForKey:@"omittedItems"]];
+        QSAdvanceRankingRevision();
+    }
 
     for(NSDictionary * entry in [catalogStorage objectForKey:@"customEntries"]) {
         [[customEntry children] addObject:[QSCatalogEntry entryWithDictionary:entry]];
@@ -254,7 +369,9 @@ static CGFloat searchSpeed = 0.0;
 	[catalogStorage setObject:enabledPresetsDictionary forKey:@"enabledPresets"];
 	[catalogStorage setObject:customEntries forKey:@"customEntries"];
 
-	if (omittedIDs) [catalogStorage setObject:[omittedIDs allObjects] forKey:@"omittedItems"];
+    @synchronized(self) {
+        if (omittedIDs) [catalogStorage setObject:[omittedIDs allObjects] forKey:@"omittedItems"];
+    }
 	[catalogStorage writeToFile:path atomically:YES];
 
 	[self reloadEntrySources:nil];
@@ -474,17 +591,41 @@ static CGFloat searchSpeed = 0.0;
     return [self.objectDictionary objectForKey:ident];
 }
 
+- (BOOL)isCurrentCatalogObject:(QSBasicObject *)object {
+    NSString *identifier = object.identifier;
+    if (!identifier) return NO;
+    @synchronized (self) {
+        return [_objectDictionary objectForKey:identifier] == object && ![omittedIDs containsObject:identifier];
+    }
+}
+
 - (void)setIdentifier:(NSString *)ident forObject:(QSObject *)obj
 {
     if (ident && obj) {
-        [self.objectDictionary setObject:obj forKey:ident];
+        @synchronized(self) {
+            id previous = [_objectDictionary objectForKey:ident];
+            if (previous == obj) return;
+            uint64_t before = QSCurrentCatalogContentRevision();
+            [_objectDictionary setObject:obj forKey:ident];
+            QSAdvanceRankingRevision();
+            [self recordReplacementOf:previous with:obj previousRevision:before];
+        }
+        [self scheduleCatalogSearchIndex];
     }
 }
 
 - (void)removeObjectWithIdentifier:(NSString *)ident
 {
     if (ident) {
-        [self.objectDictionary removeObjectForKey:ident];
+        @synchronized(self) {
+            id previous = [_objectDictionary objectForKey:ident];
+            if (!previous) return;
+            uint64_t before = QSCurrentCatalogContentRevision();
+            [_objectDictionary removeObjectForKey:ident];
+            QSAdvanceRankingRevision();
+            [self recordReplacementOf:previous with:nil previousRevision:before];
+        }
+        [self scheduleCatalogSearchIndex];
     }
 }
 
@@ -608,12 +749,18 @@ static CGFloat searchSpeed = 0.0;
 }
 
 - (BOOL)itemIsOmitted:(QSBasicObject *)item {
-	return [omittedIDs containsObject:[item identifier]];
+    NSString *identifier = [item identifier];
+    @synchronized(self) { return [omittedIDs containsObject:identifier]; }
 }
 - (void)setItem:(QSBasicObject *)item isOmitted:(BOOL)omit {
+    NSString *identifier = [item identifier];
+    if (!identifier) return;
+    @synchronized(self) {
 	if (!omittedIDs && omit) omittedIDs = [NSMutableSet set];
-	if (omit) [omittedIDs addObject:[item identifier]];
-	else [omittedIDs removeObject:[item identifier]];
+	if (omit) [omittedIDs addObject:identifier];
+	else [omittedIDs removeObject:identifier];
+    QSAdvanceRankingRevision();
+    }
 	[self writeCatalog:self];
 }
 
@@ -667,51 +814,52 @@ static CGFloat searchSpeed = 0.0;
 }
 
 - (NSMutableArray *)scoredArrayForString:(NSString *)searchString inSet:(NSArray *)set mnemonicsOnly:(BOOL)mnemonicsOnly {
-    BOOL includeOmitted = NO;
-	
-	// for the case where 'set' is a '[DefaultAction, [All Actions]]' then we need to take the 2nd element
-	if ([set count] == 2 && [set[1] isKindOfClass:[NSArray class]]) {
-		set = set[1];
-	}
-
-	// if we are searching within 'set' (i.e. we have drilled down or we have search results),
-	// then include any items that have been 'omitted' from the global catalog.
-    if (set) {
-		includeOmitted = YES;
-    } else {
-		set = [self.objectDictionary allValues];
-    }
-    
-    if (!searchString) searchString = @"";
-    BOOL usePureStringRanking = [[NSUserDefaults standardUserDefaults] boolForKey:@"QSUsePureStringRanking"];
-    NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
-                             searchString, QSRankingContext,
-                             set, QSRankingObjectsInSet,
-                             [NSNumber numberWithBool:includeOmitted], QSRankingIncludeOmitted,
-                             [NSNumber numberWithBool:mnemonicsOnly], QSRankingMnemonicsOnly,
-                             [NSNumber numberWithBool:usePureStringRanking], QSRankingUsePureString,
-                             nil];
-
-	NSMutableArray *rankObjects = [QSDefaultObjectRanker rankedObjectsForAbbreviation:searchString options:options];
 #ifdef DEBUG
-	NSDate *date = [NSDate date];
-	
-	NSInteger count = [set count];
-	CGFloat speed = -[date timeIntervalSinceNow] / count;
-	if (count)
-        searchSpeed = ((speed + searchSpeed) / 2.0f);
-
-	if (VERBOSE)
-        NSLog(@"Ranking: %fms avg: %f¬µs", -([date timeIntervalSinceNow] * 1000), (speed * 1000000));
-
+    NSTimeInterval rankingStarted = NSProcessInfo.processInfo.systemUptime;
 #endif
- 	[rankObjects sortUsingSelector:@selector(scoreCompare:)];
-/*    NSArray *rankedObjects = [rankObjects arrayByPerformingSelector:@selector(object)];
-	[rankObjects release];
-    return [[rankedObjects mutableCopy] autorelease];*/
-    return rankObjects;
+    // The action array may contain [defaultAction, [allActions]].
+    if (set.count == 2 && [set[1] isKindOfClass:NSArray.class]) set = set[1];
+    BOOL includeOmitted = set != nil;
+    if (!set) set = [self.objectDictionary allValues];
+    NSDictionary *options = @{QSRankingContext: searchString ?: @"",
+                              QSRankingObjectsInSet: set,
+                              QSRankingIncludeOmitted: @(includeOmitted),
+                              QSRankingMnemonicsOnly: @(mnemonicsOnly),
+                              QSRankingUsePureString: @([NSUserDefaults.standardUserDefaults boolForKey:@"QSUsePureStringRanking"])};
+    NSMutableArray *results = [QSDefaultObjectRanker rankedObjectsForAbbreviation:searchString ?: @"" options:options];
+    [results sortUsingSelector:@selector(scoreCompare:)];
+#ifdef DEBUG
+    NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - rankingStarted;
+    if (set.count) searchSpeed = (elapsed / set.count + searchSpeed) / 2.0;
+#endif
+    return results;
 }
 
+- (NSMutableArray *)scoredArrayForString:(NSString *)searchString inSet:(NSArray *)set mnemonicsOnly:(BOOL)mnemonicsOnly cancellation:(BOOL (^)(void))isCancelled {
+    if (isCancelled && isCancelled()) return nil;
+    if (set.count == 2 && [set[1] isKindOfClass:NSArray.class]) set = set[1];
+    BOOL includeOmitted = set != nil;
+    QSCatalogSearchIndex *index = [self currentCatalogSearchIndex];
+    NSSet *omitted;
+    @synchronized(self) { omitted = [omittedIDs copy] ?: [NSSet set]; }
+    if (!index && !set) [self scheduleCatalogSearchIndex];
+    NSArray *candidates = set ? [set copy] : (index.objects ?: [self.objectDictionary allValues]);
+    if (isCancelled && isCancelled()) return nil;
+    NSDictionary *options = @{QSRankingContext: searchString ?: @"",
+                              QSRankingObjectsInSet: candidates,
+                              QSRankingIncludeOmitted: @(includeOmitted),
+                              QSRankingOmittedIdentifiers: omitted,
+                              QSRankingMnemonicsOnly: @(mnemonicsOnly),
+                              QSRankingUsePureString: @([NSUserDefaults.standardUserDefaults boolForKey:@"QSUsePureStringRanking"])};
+    if (index) {
+        NSMutableArray *matches = [index matchesForQuery:searchString subset:(set ? candidates : nil) options:options
+            cancellation:isCancelled ?: ^BOOL{ return NO; }];
+        if (matches || (isCancelled && isCancelled())) return matches;
+    }
+    NSMutableArray *results = [QSDefaultObjectRanker rankedObjectsForAbbreviation:searchString options:options cancellation:isCancelled];
+    if (!results || (isCancelled && isCancelled())) return nil;
+    return [QSDefaultObjectRanker sortRankedObjects:results cancellation:isCancelled] ? results : nil;
+}
 
 - (NSMutableArray *)shelfNamed:(NSString *)shelfName {
 	NSMutableArray *shelfArray = [shelfArrays objectForKey:shelfName];

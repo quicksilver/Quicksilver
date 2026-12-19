@@ -20,6 +20,14 @@
     return (id <QSTableViewDataSource>)[super dataSource];
 }
 
+- (void)mouseDown:(NSEvent *)event {
+    id<QSTableViewDelegate> delegate = self.delegate;
+    if (![delegate respondsToSelector:@selector(tableView:shouldTrackMouseDown:)] ||
+        [delegate tableView:self shouldTrackMouseDown:event]) {
+        [super mouseDown:event];
+    }
+}
+
 - (BOOL)canDragRowsWithIndexes:(NSIndexSet *)rowIndexes atPoint:(NSPoint)mouseDownPoint {
 	return YES;
 }

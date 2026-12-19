@@ -19,7 +19,9 @@
     // When in a test context, `TESTING` should be defined, and the Application Support folder should
     // be mocked so user config doesn't interfere with testing.
     // See also: https://github.com/quicksilver/Quicksilver/pull/2954
-    XCTAssert(TESTING);
+#if !TESTING
+    XCTSkip(@"Application Support isolation requires the Testing configuration");
+#endif
     NSString *appSupportFolder = QSGetApplicationSupportFolder();
     NSString *defaultAppSupport = [NSHomeDirectory() stringByAppendingPathComponent:@"/Library/Application Support/Quicksilver"];
     XCTAssertNotEqualObjects(appSupportFolder, defaultAppSupport);

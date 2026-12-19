@@ -73,3 +73,34 @@
 
 
 @end
+
+#import "NSFileManager_BLTRExtensions.h"
+
+@interface QSDirectoryModificationTests : XCTestCase
+@end
+@implementation QSDirectoryModificationTests
+- (void)testIncludedDirectoryAndSiblingDepth {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSArray *relative = @[@"", @"a", @"a/deep", @"b", @"b/deep"];
+    NSDate *indexDate = [NSDate dateWithTimeIntervalSinceNow:-1000];
+    NSDate *old = [indexDate dateByAddingTimeInterval:-100];
+    NSDate *new = [indexDate dateByAddingTimeInterval:100];
+    for (NSString *part in relative) {
+        XCTAssertTrue([manager createDirectoryAtPath:[root stringByAppendingPathComponent:part] withIntermediateDirectories:YES attributes:nil error:NULL]);
+    }
+    [self addTeardownBlock:^{ [manager removeItemAtPath:root error:NULL]; }];
+    for (NSString *part in relative) {
+        [manager setAttributes:@{NSFileModificationDate:old} ofItemAtPath:[root stringByAppendingPathComponent:part] error:NULL];
+    }
+    [manager setAttributes:@{NSFileModificationDate:new} ofItemAtPath:[root stringByAppendingPathComponent:@"b/deep"] error:NULL];
+    XCTAssertNil([manager path:root wasModifiedAfter:indexDate depth:1]);
+    XCTAssertNil([manager path:root wasModifiedAfter:indexDate depth:2]);
+    XCTAssertNotNil([manager path:root wasModifiedAfter:indexDate depth:3]);
+    XCTAssertNotNil([manager path:root wasModifiedAfter:indexDate depth:-1]);
+}
+- (void)testMissingRootIsUntrusted {
+    NSString *missing = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    XCTAssertNotNil([NSFileManager.defaultManager path:missing wasModifiedAfter:[NSDate date] depth:1]);
+}
+@end

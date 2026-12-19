@@ -1,4 +1,5 @@
 #import "QSRankedObject.h"
+#import "QSRankingPrivate.h"
 
 @implementation QSRankedObject
 /*+ (NSMutableArray *)rankedArrayWithObjects:(id *)objects scores:(float *)scores strings:(id *)strings count:(int)count {
@@ -104,23 +105,33 @@
 
 #pragma mark Accessors
 
-- (CGFloat)score { return score; }
-- (void)setScore:(CGFloat)newScore { score = newScore; }
+- (CGFloat)score { @synchronized(self) { return score; } }
+- (void)setScore:(CGFloat)newScore { @synchronized(self) { score = newScore; } }
 
-- (NSInteger)order { return order;  }
-- (void)setOrder:(NSInteger)newOrder { order = newOrder; }
+- (NSInteger)order { @synchronized(self) { return order; } }
+- (void)setOrder:(NSInteger)newOrder { @synchronized(self) { order = newOrder; } }
 
-- (id)object { return object; }
+- (id)object { @synchronized(self) { return object; } }
 - (void)setObject:(id)newObject {
+    @synchronized(self) {
     if( newObject != object ) {
         object = newObject;
     }
+    }
 }
 
-- (NSString *)rankedString { return rankedString;  }
+- (NSString *)rankedString { @synchronized(self) { return rankedString; } }
 - (void)setRankedString:(NSString *)newRankedString {
+    @synchronized(self) {
     if( newRankedString != rankedString ) {
         rankedString = newRankedString;
+    }
+    }
+}
+
+- (QSRankedObject *)qs_rankingCopy {
+    @synchronized(self) {
+        return [[QSRankedObject alloc] initWithObject:object matchString:[rankedString copy] order:order score:score];
     }
 }
 

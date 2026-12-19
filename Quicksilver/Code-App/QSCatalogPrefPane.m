@@ -207,7 +207,7 @@ static id _sharedInstance;
 	[[[[QSLibrarian sharedInstance] entryForID:@"QSCatalogCustom"] children] addObject:entry];
 	[itemTable reloadData];
 	[QSCatalogPrefPane showEntryInCatalog:entry];
-	[entry scanForced:YES];
+	[entry invalidateIndex:nil];
 }
 
 - (void)selectEntry:(QSCatalogEntry *)entry {
@@ -252,7 +252,7 @@ static id _sharedInstance;
 			[itemTable reloadData];
 			return;
 		} else {
-			[childEntry scanForced:YES];
+			[childEntry invalidateIndex:nil];
 		}
 	}
 
@@ -412,7 +412,7 @@ static id _sharedInstance;
 			return NO;
 		}
 		objects = [NSArray arrayWithObject:entry];
-		[entry scanForced:YES];
+		[entry invalidateIndex:nil];
 		shouldShowOptions = YES;
 	}
 
@@ -530,9 +530,7 @@ static id _sharedInstance;
 
 - (IBAction)rescanCurrentItem:(id)sender {
 	if (currentItem) {
-        QSGCDAsync(^{
-            [self->currentItem scanForced:YES];
-        });
+        [currentItem invalidateIndex:nil];
 	}
 }
 

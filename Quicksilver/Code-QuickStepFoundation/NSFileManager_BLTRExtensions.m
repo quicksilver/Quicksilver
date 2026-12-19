@@ -206,43 +206,30 @@
 }
 
 
+// Depth 0/1 checks the root: changes to direct children update that directory.
+// Depth D also checks descendant directories at levels < D. Packages are leaves.
+// A non-nil result means changed OR unverifiable, including deletion of the root.
 - (NSDate *)path:(NSString *)path wasModifiedAfter:(NSDate *)date depth:(NSInteger)depth {
-    NSURL *pathURL = [NSURL fileURLWithPath:path];
-    if (!pathURL) {
-        return nil;
+    if (!path.length || !date) return date ?: [NSDate date];
+    NSURL *url = [NSURL fileURLWithPath:path];
+    NSError *error = nil;
+    NSDictionary *values = [url resourceValuesForKeys:@[NSURLIsDirectoryKey, NSURLContentModificationDateKey] error:&error];
+    NSDate *modified = values[NSURLContentModificationDateKey];
+    if (error || !modified || !values[NSURLIsDirectoryKey]) return date;
+    if ([modified compare:date] == NSOrderedDescending) return modified;
+    if (![values[NSURLIsDirectoryKey] boolValue] || depth == 0 || depth == 1) return nil;
+    NSArray *children = [self contentsOfDirectoryAtURL:url includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsPackageKey] options:0 error:&error];
+    if (!children || error) return date;
+    NSInteger remaining = depth < 0 ? -1 : depth - 1;
+    for (NSURL *child in children) {
+        NSDictionary *metadata = [child resourceValuesForKeys:@[NSURLIsDirectoryKey, NSURLIsPackageKey] error:&error];
+        if (error || !metadata[NSURLIsDirectoryKey] || !metadata[NSURLIsPackageKey]) return date;
+        if ([metadata[NSURLIsDirectoryKey] boolValue] && ![metadata[NSURLIsPackageKey] boolValue]) {
+            NSDate *change = [self path:child.path wasModifiedAfter:date depth:remaining];
+            if (change) return change;
+        }
     }
-    if (depth) depth--;
-
-    NSError *err = nil;
-    NSDictionary *attributes = [pathURL resourceValuesForKeys:@[NSURLIsDirectoryKey, NSURLContentModificationDateKey] error:nil];
-    if (err) {
-        NSLog(@"Error: %@", err);
-    }
-
-	NSDate *moddate = attributes[NSURLContentModificationDateKey];
-
-    if (!moddate) {
-        return date;
-    }
-
-	if ([date compare:moddate] == NSOrderedAscending && [moddate timeIntervalSinceNow] <0) {
-		return moddate;
-	}
-	if (attributes[NSURLIsDirectoryKey]) {
-		for (__strong NSURL *url in [self contentsOfDirectoryAtURL:pathURL includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsPackageKey] options:0 error:nil]) {
-            NSNumber *isDirectory;
-            NSNumber *isPackage;
-            [url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
-            [url getResourceValue:&isPackage forKey:NSURLIsPackageKey error:nil];
-			if (depth && isDirectory && !isPackage) {
-                moddate = [self path:[url path] wasModifiedAfter:date depth:depth--];
-				if (moddate)
-					return moddate;
-			}
-		}
-	}
-
-	return nil;
+    return nil;
 }
 
 - (NSDate *)modifiedDate:(NSString *)path depth:(NSInteger)depth {

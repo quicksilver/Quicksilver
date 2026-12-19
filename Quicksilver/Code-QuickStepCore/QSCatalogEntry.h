@@ -270,4 +270,7 @@ extern NSString *const QSCatalogEntryInvalidatedNotification;
 
 /* FIXME: Yuck! */
 - (void)invalidateIndex:(NSNotification *)notif;
+/// Coalesced forced scan. Repeated requests for a token occupy one pending slot.
+- (void)requestScanForToken:(NSUUID *)token completion:(void (^)(BOOL success))completion;
+- (void)cancelScanRequestForToken:(NSUUID *)token;
 @end
