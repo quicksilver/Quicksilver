@@ -30,9 +30,12 @@ NSString *identifierForPaths(NSArray *paths) {
 	return [paths componentsJoinedByString:@" "];
 }
 NSString *QSGetRecentDocumentsPathForBundle(NSString *bundleIdentifier) {
-	if ([NSApplication isSonoma]) {
-		return [NSString stringWithFormat:pSharedFileListPathTemplate, bundleIdentifier, @"sfl3"];
+	if ([NSApplication isTahoe]) {
+		return [NSString stringWithFormat:pSharedFileListPathTemplate, bundleIdentifier, @"sfl4"];
 	}
+    if ([NSApplication isSonoma]) {
+        return [NSString stringWithFormat:pSharedFileListPathTemplate, bundleIdentifier, @"sfl3"];
+    }
 	// macOS <15
 	return [NSString stringWithFormat:pSharedFileListPathTemplate, bundleIdentifier, @"sfl2"];
 }
