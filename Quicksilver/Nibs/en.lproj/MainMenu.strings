@@ -332,6 +332,9 @@
 /* Class = "NSWindow"; title = "System Permission Needed"; ObjectID = "FDo-Qk-K96"; */
 "FDo-Qk-K96.title" = "System Permission Needed";
 
+/* Class = "NSButtonCell"; title = "Don't show this again"; ObjectID = "Dnt-Cl1-8vq"; */
+"Dnt-Cl1-8vq.title" = "Don't show this again";
+
 /* Class = "NSButtonCell"; title = "Open Screen Recording Settings..."; ObjectID = "Gac-oC-Ek0"; */
 "Gac-oC-Ek0.title" = "Open Screen Recording Settings...";
 

@@ -23,6 +23,7 @@
 	IBOutlet NSButton *calendarsButton;
   IBOutlet NSButton *screenshotButton;
 	IBOutlet NSButton *closeAccessibilityWindowButton;
+	IBOutlet NSButton *dontAskAgainButton;
     BOOL hasClickedScreenshotButton;
     BOOL hasScreenshotPermissionOnStartup;
 
@@ -61,6 +62,7 @@
 - (void)activateInterface:(id)sender;
 - (void)checkForFirstRun;
 - (IBAction)launchPrivacyPreferences:(id)sender;
+- (IBAction)toggleSuppressPermissionPrompt:(id)sender;
 - (IBAction)rescanItems:sender;
 - (IBAction)forceRescanItems:sender;
 - (void)receiveObject:(QSObject *)object;
