@@ -75,6 +75,9 @@
 /* 100.ibShadowedToolTip */
 "Show icon in menu bar" = "Show icon in menu bar";
 
+/* Spp-Cl1-9Z4.title */
+"Skip permissions check at startup" = "Skip permissions check at startup";
+
 /* 327.title */
 "Start at login" = "Start at login";
 
