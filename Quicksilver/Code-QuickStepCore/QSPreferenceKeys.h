@@ -16,6 +16,7 @@ Following lines are no longer used in this project.
 #define kShowReleaseNotesOnUpgrade @"Show Release Notes on Upgrade"
 
 #define kSetupAssistantCompleted @"Setup Assistant Completed"
+#define kSuppressPermissionPrompt @"QSSuppressPermissionPrompt"
 #define kLastUsedVersion @"Last Used Version"
 #define kLastUsedLocation @"Last Used Location"
 

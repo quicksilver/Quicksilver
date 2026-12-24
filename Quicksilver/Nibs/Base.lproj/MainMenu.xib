@@ -485,6 +485,7 @@ CA
                 <outlet property="calendarsButton" destination="Lps-lf-hX3" id="kvL-U8-Tmi"/>
                 <outlet property="closeAccessibilityWindowButton" destination="by2-ng-P5y" id="0lI-jX-OU9"/>
                 <outlet property="contactsButton" destination="Bxt-TJ-FwF" id="3wy-mN-WcW"/>
+                <outlet property="dontAskAgainButton" destination="Dnt-AgN-4x2" id="Dnt-Ut1-6mk"/>
                 <outlet property="fullDiskButton" destination="H5N-nA-i3b" id="rLP-9m-zAh"/>
                 <outlet property="screenshotButton" destination="pff-Jj-Hpw" id="X1Y-Mh-fX5"/>
                 <outlet property="splashWindow" destination="HOT-LT-c93" id="UVJ-Mf-tGY"/>
@@ -778,6 +779,16 @@ DQ
                             <action selector="launchPrivacyPreferences:" target="217" id="8aK-qv-opT"/>
                         </connections>
                     </button>
+                    <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Dnt-AgN-4x2">
+                        <rect key="frame" x="20" y="20" width="191" height="18"/>
+                        <buttonCell key="cell" type="check" title="Don't show this again" bezelStyle="regularSquare" imagePosition="left" inset="2" id="Dnt-Cl1-8vq">
+                            <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                            <font key="font" metaFont="system"/>
+                        </buttonCell>
+                        <connections>
+                            <action selector="toggleSuppressPermissionPrompt:" target="217" id="Dnt-At1-3wz"/>
+                        </connections>
+                    </button>
                     <textField focusRingType="none" verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" translatesAutoresizingMaskIntoConstraints="NO" id="Rch-fa-0Xg">
                         <rect key="frame" x="39" y="549" width="501" height="16"/>
                         <textFieldCell key="cell" sendsActionOnEndEditing="YES" alignment="left" title="Quicksilver needs permission to control your Mac in order to work properly." id="Ltj-N2-Hut">
@@ -822,6 +833,8 @@ DQ
                     <constraint firstItem="a0b-0O-WFe" firstAttribute="trailing" secondItem="Aye-l7-6fR" secondAttribute="trailing" id="aVb-D1-TZD"/>
                     <constraint firstItem="5Zz-DZ-7Gt" firstAttribute="centerY" secondItem="pff-Jj-Hpw" secondAttribute="centerY" id="b1R-It-IcS"/>
                     <constraint firstAttribute="bottom" secondItem="by2-ng-P5y" secondAttribute="bottom" constant="20" id="cBg-7o-o0m"/>
+                    <constraint firstItem="Dnt-AgN-4x2" firstAttribute="leading" secondItem="PMj-P4-w2l" secondAttribute="leading" constant="20" id="Dnt-LdM-2tf"/>
+                    <constraint firstAttribute="bottom" secondItem="Dnt-AgN-4x2" secondAttribute="bottom" constant="20" id="Dnt-BtM-9kp"/>
                     <constraint firstItem="exQ-aU-jNQ" firstAttribute="leading" secondItem="PMj-P4-w2l" secondAttribute="leading" constant="47" id="d2s-k7-0Po"/>
                     <constraint firstItem="a0b-0O-WFe" firstAttribute="leading" secondItem="Aye-l7-6fR" secondAttribute="leading" id="dJK-aI-zjK"/>
                     <constraint firstItem="by2-ng-P5y" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="PMj-P4-w2l" secondAttribute="leading" constant="20" symbolic="YES" id="evI-Nn-zpp"/>

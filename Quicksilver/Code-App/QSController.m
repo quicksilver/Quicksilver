@@ -822,6 +822,12 @@ static QSController *defaultController = nil;
 	return;
 #endif
 
+	// hidden pref to skip the permission prompt on startup (set via the prompt's "Don't show this again" checkbox)
+	if ([[NSUserDefaults standardUserDefaults] boolForKey:kSuppressPermissionPrompt]) {
+		[self applicationReallyDidFinishLaunching];
+		return;
+	}
+
 	MPAuthorizationStatus fullDisk = [MPPermissionsKit authorizationStatusForPermissionType:MPPermissionTypeFullDiskAccess];
 	if(![self hasAccessibilityPermission] || fullDisk != MPAuthorizationStatusAuthorized) {
 		if (![accessibilityPermissionWindow isVisible]) {
@@ -857,7 +863,7 @@ static QSController *defaultController = nil;
 		[calendarsButton setEnabled:!hasCalendars || !hasReminders];
 		[screenshotButton setEnabled:!hasScreenshot];
 
-		[closeAccessibilityWindowButton setEnabled:(hasAccessibility && hasFullDisk)];
+		[closeAccessibilityWindowButton setEnabled:(hasAccessibility && hasFullDisk) || ([dontAskAgainButton state] == NSOnState)];
 		
 		if (hasAccessibility && hasFullDisk && hasCalendars && hasContacts && hasReminders && hasClickedScreenshotButton) {
 				[accessibilityPermissionWindow close];
@@ -892,6 +898,11 @@ static QSController *defaultController = nil;
 				self->accessibilityPermissionWindow =  nil;
 				[self applicationReallyDidFinishLaunching];
 		});
+}
+
+-(IBAction)toggleSuppressPermissionPrompt:(id)sender {
+		[[NSUserDefaults standardUserDefaults] setBool:([(NSButton *)sender state] == NSOnState) forKey:kSuppressPermissionPrompt];
+		[self checkAccessibilityPermissions];
 }
 
 -(IBAction)launchPrivacyPreferences:(id)sender {
