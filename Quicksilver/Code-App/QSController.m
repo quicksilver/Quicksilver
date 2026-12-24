@@ -863,7 +863,7 @@ static QSController *defaultController = nil;
 		[calendarsButton setEnabled:!hasCalendars || !hasReminders];
 		[screenshotButton setEnabled:!hasScreenshot];
 
-		[closeAccessibilityWindowButton setEnabled:(hasAccessibility && hasFullDisk)];
+		[closeAccessibilityWindowButton setEnabled:(hasAccessibility && hasFullDisk) || ([dontAskAgainButton state] == NSOnState)];
 		
 		if (hasAccessibility && hasFullDisk && hasCalendars && hasContacts && hasReminders && hasClickedScreenshotButton) {
 				[accessibilityPermissionWindow close];
@@ -902,6 +902,7 @@ static QSController *defaultController = nil;
 
 -(IBAction)toggleSuppressPermissionPrompt:(id)sender {
 		[[NSUserDefaults standardUserDefaults] setBool:([(NSButton *)sender state] == NSOnState) forKey:kSuppressPermissionPrompt];
+		[self checkAccessibilityPermissions];
 }
 
 -(IBAction)launchPrivacyPreferences:(id)sender {
