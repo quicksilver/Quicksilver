@@ -354,7 +354,6 @@
 		CD34CCDF192BA28400AC63A6 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97324FDCFA39411CA2CEA /* AppKit.framework */; };
 		CD39DE6016B43FC40087B09E /* (null) in Headers */ = {isa = PBXBuildFile; };
 		CD39DE6216B43FDD0087B09E /* (null) in Resources */ = {isa = PBXBuildFile; };
-		CD3AEA9A17D7F0300011F2E3 /* (null) in Headers */ = {isa = PBXBuildFile; settings = {ATTRIBUTES = (Public, ); }; };
 		CD3B1BF52861E1F4004862D7 /* QSTriggersObjectSource.m in Sources */ = {isa = PBXBuildFile; fileRef = CD3B1BEC2861E1F3004862D7 /* QSTriggersObjectSource.m */; };
 		CD3F9D68136183250013FCB7 /* QSClangAnalyzer.h in Headers */ = {isa = PBXBuildFile; fileRef = 42ADF4FD1317237900C68070 /* QSClangAnalyzer.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		CD47C34E2D8D6E6700BDF493 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD47C34D2D8D6E6700BDF493 /* CoreGraphics.framework */; };
@@ -866,6 +865,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 83C73F0A1C326ADA00FFC730;
 			remoteInfo = "FMDB MacOS";
+		};
+		604B59FA30E2F39C007F53E1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DFD65B01EA93335003CD3CE /* fmdb.xcodeproj */;
+			proxyType = 2;
+			remoteGlobalIDString = A08C6BB92AF0F5B1004F3F28;
+			remoteInfo = "FMDB xrOS";
 		};
 		60BA56E62AD5FF6700989FAA /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -1848,16 +1854,16 @@
 		CDC89A5627AB69C000727225 /* WindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WindowController.m; sourceTree = "<group>"; };
 		CDC89A5727AB69C000727225 /* NDHotKeyEvent-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "NDHotKeyEvent-Info.plist"; sourceTree = "<group>"; };
 		CDC89A5827AB69C000727225 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
-		CDC89A5B27AB69C000727225 /* 498f3425f35dff6a0f3d4b6d251d126d-desc.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = file; path = "498f3425f35dff6a0f3d4b6d251d126d-desc.xcbuild"; sourceTree = "<group>"; };
-		CDC89A5C27AB69C000727225 /* 0abb71f2bfffac67318c2f7605f99eff-desc.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = file; path = "0abb71f2bfffac67318c2f7605f99eff-desc.xcbuild"; sourceTree = "<group>"; };
+		CDC89A5B27AB69C000727225 /* 498f3425f35dff6a0f3d4b6d251d126d-desc.xcbuild */ = {isa = PBXFileReference; path = "498f3425f35dff6a0f3d4b6d251d126d-desc.xcbuild"; sourceTree = "<group>"; };
+		CDC89A5C27AB69C000727225 /* 0abb71f2bfffac67318c2f7605f99eff-desc.xcbuild */ = {isa = PBXFileReference; path = "0abb71f2bfffac67318c2f7605f99eff-desc.xcbuild"; sourceTree = "<group>"; };
 		CDC89A5D27AB69C000727225 /* 498f3425f35dff6a0f3d4b6d251d126d-manifest.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = text; path = "498f3425f35dff6a0f3d4b6d251d126d-manifest.xcbuild"; sourceTree = "<group>"; };
-		CDC89A5E27AB69C000727225 /* 5d773d4601fc3ba5dcc3a4b8b9ba528d-desc.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = file; path = "5d773d4601fc3ba5dcc3a4b8b9ba528d-desc.xcbuild"; sourceTree = "<group>"; };
+		CDC89A5E27AB69C000727225 /* 5d773d4601fc3ba5dcc3a4b8b9ba528d-desc.xcbuild */ = {isa = PBXFileReference; path = "5d773d4601fc3ba5dcc3a4b8b9ba528d-desc.xcbuild"; sourceTree = "<group>"; };
 		CDC89A5F27AB69C000727225 /* 4de1db05a982cc2692e138b3ba835189-manifest.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = text; path = "4de1db05a982cc2692e138b3ba835189-manifest.xcbuild"; sourceTree = "<group>"; };
 		CDC89A6027AB69C000727225 /* 0abb71f2bfffac67318c2f7605f99eff-manifest.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = text; path = "0abb71f2bfffac67318c2f7605f99eff-manifest.xcbuild"; sourceTree = "<group>"; };
 		CDC89A6127AB69C000727225 /* 5d773d4601fc3ba5dcc3a4b8b9ba528d-manifest.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = text; path = "5d773d4601fc3ba5dcc3a4b8b9ba528d-manifest.xcbuild"; sourceTree = "<group>"; };
-		CDC89A6227AB69C000727225 /* 4de1db05a982cc2692e138b3ba835189-desc.xcbuild */ = {isa = PBXFileReference; lastKnownFileType = file; path = "4de1db05a982cc2692e138b3ba835189-desc.xcbuild"; sourceTree = "<group>"; };
+		CDC89A6227AB69C000727225 /* 4de1db05a982cc2692e138b3ba835189-desc.xcbuild */ = {isa = PBXFileReference; path = "4de1db05a982cc2692e138b3ba835189-desc.xcbuild"; sourceTree = "<group>"; };
 		CDC89A6327AB69C000727225 /* BuildDescriptionCacheIndex-32883bd06d348fd96e55403013a8a975 */ = {isa = PBXFileReference; lastKnownFileType = text; path = "BuildDescriptionCacheIndex-32883bd06d348fd96e55403013a8a975"; sourceTree = "<group>"; };
-		CDC89A6427AB69C000727225 /* build.db */ = {isa = PBXFileReference; lastKnownFileType = file; path = build.db; sourceTree = "<group>"; };
+		CDC89A6427AB69C000727225 /* build.db */ = {isa = PBXFileReference; path = build.db; sourceTree = "<group>"; };
 		CDC9C6C413DA2B6D0053B09C /* Clipboard.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Clipboard.icns; sourceTree = "<group>"; };
 		CDCC200E10A4C14B009C4EED /* QSMDPredicate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = QSMDPredicate.h; sourceTree = "<group>"; usesTabs = 1; };
 		CDCC200F10A4C14B009C4EED /* QSMDPredicate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = QSMDPredicate.m; sourceTree = "<group>"; usesTabs = 1; };
@@ -2766,6 +2772,7 @@
 				4DFD65C21EA93336003CD3CE /* FMDB.framework */,
 				4DFD65C41EA93336003CD3CE /* FMDB.framework */,
 				CD03540B27B4FC5B00CC33B9 /* FMDB.framework */,
+				604B59FB30E2F39C007F53E1 /* FMDB xrOS.framework */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -4093,7 +4100,6 @@
 				CDC10E741622146C005FA734 /* SUPlainInstallerInternals.h in Headers */,
 				CDA5253716AED84400D2017F /* NSView+DisableSubviews.h in Headers */,
 				CDA5253916AED88E00D2017F /* QSGCD.h in Headers */,
-				CD3AEA9A17D7F0300011F2E3 /* (null) in Headers */,
 				CDD6F3FA17EB4DED00ACE129 /* QSIntValueTransformer.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -4544,6 +4550,13 @@
 			fileType = wrapper.framework;
 			path = FMDB.framework;
 			remoteRef = 4DFD65C31EA93336003CD3CE /* PBXContainerItemProxy */;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		604B59FB30E2F39C007F53E1 /* FMDB xrOS.framework */ = {
+			isa = PBXReferenceProxy;
+			fileType = wrapper.framework;
+			path = "FMDB xrOS.framework";
+			remoteRef = 604B59FA30E2F39C007F53E1 /* PBXContainerItemProxy */;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		CD03540B27B4FC5B00CC33B9 /* FMDB.framework */ = {
