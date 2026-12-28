@@ -171,6 +171,7 @@
 		4DFE7DD40E08219C000B9AA3 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97324FDCFA39411CA2CEA /* AppKit.framework */; };
 		4DFE7DDA0E0821C0000B9AA3 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */; };
 		6008C51F2AAF433900512CB2 /* QSPathsTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 6008C51E2AAF433900512CB2 /* QSPathsTests.m */; };
+		604B59FE30E2F45E007F53E1 /* FMDatabase+SQLCipher.h in Headers */ = {isa = PBXBuildFile; fileRef = 604B59FD30E2F45E007F53E1 /* FMDatabase+SQLCipher.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		604EAB052CDE5B1E005B3451 /* QSSwiftObj.swift in Sources */ = {isa = PBXBuildFile; fileRef = 604EAB042CDE5B1E005B3451 /* QSSwiftObj.swift */; };
 		60FCBED82844C9770091AB6B /* OSAKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 60FCBED02844C9770091AB6B /* OSAKit.framework */; };
 		6535A91A1086EF4D009D5C90 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6535A9191086EF4D009D5C90 /* Localizable.strings */; };
@@ -1242,6 +1243,7 @@
 		4DFE7DAD0E081BFD000B9AA3 /* QuickLook.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuickLook.framework; path = /System/Library/Frameworks/QuickLook.framework; sourceTree = "<absolute>"; };
 		6008C51E2AAF433900512CB2 /* QSPathsTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QSPathsTests.m; sourceTree = "<group>"; };
 		600950BC2ABB76AF00F67DEB /* QSCorePlugIn-Info-Testing.plist */ = {isa = PBXFileReference; explicitFileType = text.plist.xml; fileEncoding = 4; path = "QSCorePlugIn-Info-Testing.plist"; sourceTree = "<group>"; };
+		604B59FD30E2F45E007F53E1 /* FMDatabase+SQLCipher.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "FMDatabase+SQLCipher.h"; path = "FMDB/src/fmdb/FMDatabase+SQLCipher.h"; sourceTree = "<group>"; };
 		604EAB042CDE5B1E005B3451 /* QSSwiftObj.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QSSwiftObj.swift; sourceTree = "<group>"; };
 		60FCBED02844C9770091AB6B /* OSAKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = OSAKit.framework; path = System/Library/Frameworks/OSAKit.framework; sourceTree = SDKROOT; };
 		6535A8DE1086EF23009D5C90 /* English */ = {isa = PBXFileReference; fileEncoding = 10; lastKnownFileType = text.plist.strings; name = English; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -2751,6 +2753,7 @@
 		4DFD65751EA93134003CD3CE /* FMDB */ = {
 			isa = PBXGroup;
 			children = (
+				604B59FD30E2F45E007F53E1 /* FMDatabase+SQLCipher.h */,
 				4D6E8EBA1EA93D61003CD3CE /* FMDB.h */,
 				4D6E8EBB1EA93D61003CD3CE /* FMDatabase.h */,
 				4D6E8EBC1EA93D61003CD3CE /* FMResultSet.h */,
@@ -4057,6 +4060,7 @@
 				2E34EDA2134C9EEE005E66A1 /* NTViewLocalizer.h in Headers */,
 				CD14B79018D06604000FE86A /* QSThreadSafeMutableDictionary.h in Headers */,
 				4D6E8EC31EA93D61003CD3CE /* FMDatabaseQueue.h in Headers */,
+				604B59FE30E2F45E007F53E1 /* FMDatabase+SQLCipher.h in Headers */,
 				2E34EDAA134C9F25005E66A1 /* QSLog.h in Headers */,
 				7FF447EA080479E200316DB6 /* QSLSTools.h in Headers */,
 				4D7B9FA117F2040300A91F64 /* QSMacros.h in Headers */,
