@@ -8,6 +8,8 @@
 
 #import <XCTest/XCTest.h>
 #import "QSDirectoryParser.h"
+#import "QSObject_FileHandling.h"
+#import "QSTypes.h"
 
 @interface Core_Support_Tests : XCTestCase
 
@@ -71,5 +73,30 @@
     [f removeItemAtPath:tmpDir error:nil];
 }
 
+- (void)testCryptexApplicationsScanPreservesApplicationBundle {
+    // Scanning the App cryptex yields the real backing path so the catalog object
+    // stays a genuine application bundle (not a public.symlink alias) and matches
+    // Launch Services / NSRunningApplication. Issue #3125
+    NSString *cryptexDir = @"/System/Cryptexes/App/System/Applications/";
+    NSString *userVisibleSafari = @"/Applications/Safari.app";
+    NSFileManager *f = [NSFileManager defaultManager];
+    if (![f fileExistsAtPath:[cryptexDir stringByAppendingPathComponent:@"Safari.app"]]
+        || ![f fileExistsAtPath:userVisibleSafari]) {
+        XCTSkip(@"Safari is not cryptex-backed on this system");
+    }
+    QSDirectoryParser *parser = [QSDirectoryParser new];
+    NSArray *objects = [parser objectsFromPath:cryptexDir depth:1 types:@[(__bridge NSString *)kUTTypeApplication] excludeTypes:nil descend:NO];
+    QSObject *safari = nil;
+    for (QSObject *object in objects) {
+        if ([[[object singleFilePath] lastPathComponent] isEqualToString:@"Safari.app"]) {
+            safari = object;
+            break;
+        }
+    }
+    XCTAssertNotNil(safari, @"Expected Safari.app from cryptex scan");
+    XCTAssertTrue([safari isApplication], @"Scanned Safari should be recognized as an application");
+    XCTAssertFalse([safari isAlias], @"Scanned Safari should not be treated as a symlink/alias");
+    XCTAssertEqualObjects([safari fileUTI], @"com.apple.application-bundle");
+}
 
 @end

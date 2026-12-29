@@ -242,4 +242,30 @@
 	XCTAssertFalse([self isViewVisible:[i iSelector] forController:i]);
 }
 
+- (void)testGetPathAndURLActionsForCryptexAndSystemApps {
+	QSAction *getPathAction = [QSAction actionWithIdentifier:@"FileGetPathAction"];
+	QSAction *getAbsolutePathAction = [QSAction actionWithIdentifier:@"FileGetPosixPathAction"];
+	QSAction *getFileURLAction = [QSAction actionWithIdentifier:@"FileGetURLAction"];
+	XCTAssertNotNil(getPathAction);
+	XCTAssertNotNil(getAbsolutePathAction);
+	XCTAssertNotNil(getFileURLAction);
+
+	NSString *userVisibleSafari = @"/Applications/Safari.app";
+	NSString *backingSafari = [userVisibleSafari stringByResolvingSymlinksInPath];
+	if (![backingSafari isEqualToString:userVisibleSafari]) {
+		QSObject *safari = [QSObject fileObjectWithPath:backingSafari];
+		XCTAssertEqualObjects([[getPathAction performOnDirectObject:safari indirectObject:nil] objectForType:QSTextType], userVisibleSafari);
+		XCTAssertEqualObjects([[getAbsolutePathAction performOnDirectObject:safari indirectObject:nil] objectForType:QSTextType], userVisibleSafari);
+		XCTAssertEqualObjects([[getFileURLAction performOnDirectObject:safari indirectObject:nil] objectForType:QSTextType], [[NSURL fileURLWithPath:userVisibleSafari] absoluteString]);
+	}
+
+	NSString *terminalPath = @"/System/Applications/Utilities/Terminal.app";
+	if ([[NSFileManager defaultManager] fileExistsAtPath:terminalPath]) {
+		QSObject *terminal = [QSObject fileObjectWithPath:terminalPath];
+		XCTAssertEqualObjects([[getPathAction performOnDirectObject:terminal indirectObject:nil] objectForType:QSTextType], terminalPath);
+		XCTAssertEqualObjects([[getAbsolutePathAction performOnDirectObject:terminal indirectObject:nil] objectForType:QSTextType], terminalPath);
+		XCTAssertEqualObjects([[getFileURLAction performOnDirectObject:terminal indirectObject:nil] objectForType:QSTextType], [[NSURL fileURLWithPath:terminalPath] absoluteString]);
+	}
+}
+
 @end
