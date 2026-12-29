@@ -28,6 +28,21 @@ NSUInteger lastModifiers;
 BOOL modifierEventsEnabled = YES;
 BOOL capsLockIsOn = NO;
 
+// How often to look for another key while a modifier is held (see -startKeyPolling)
+static const NSTimeInterval QSModifierKeyPollInterval = 0.005;
+
+// YES if any non-modifier key is physically down right now.
+// Unlike the key-down event counter, the HID key state is always current. macOS only reports it to
+// apps with Input Monitoring access; without that this always returns NO and nothing changes.
+static BOOL QSAnyNonModifierKeyIsDown(void) {
+    for (CGKeyCode keyCode = 0; keyCode < 128; keyCode++) {
+        // 54-63 are the modifier keys themselves (Command, Shift, Caps Lock, Option, Control, Fn)
+        if (keyCode >= 54 && keyCode <= 63) continue;
+        if (CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, keyCode)) return YES;
+    }
+    return NO;
+}
+
 @implementation QSModifierKeyEvent
 
 @synthesize timesKeysPressed, target, action, identifier, modifierActivationCount;
@@ -137,8 +152,16 @@ BOOL capsLockIsOn = NO;
 
         self.timesKeysPressed += 1;
 
-        double window = 0.3;
+        // Time window within which all taps (and the final release) must occur. Overridable with
+        // `defaults write com.blacktree.Quicksilver QSModifierActivationWindow -float <seconds>`
+        double window = [[NSUserDefaults standardUserDefaults] doubleForKey:@"QSModifierActivationWindow"];
+        if (window <= 0) window = 0.3;
         [self performSelector:@selector(resetTimesKeysPressed:) withObject:nil afterDelay:window extend:YES];
+
+        // The key-down counter above is only updated every 500 ms on macOS 27, so on its own it
+        // lets a quick Cmd+C through as a tap. Watch the live key state for as long as the tap is
+        // still possible.
+        [self startKeyPolling];
 
         // Workaround: CapsLock does not generate keyUp events -> simulate keyUp right after keyDown.
 		if (self.modifierActivationMask & NSEventModifierFlagCapsLock) {
@@ -147,6 +170,10 @@ BOOL capsLockIsOn = NO;
     }
 
     if (!modsAdded) {
+        // a key that is still held when the modifier is released means this was a key combination, not a tap
+        [self cancelTapIfKeyIsDown];
+        [self stopKeyPolling];
+
         uint32_t newPressedKeyDownCount = CGEventSourceCounterForEventType (
                                                                             kCGEventSourceStateHIDSystemState,
                                                                             kCGEventKeyDown
@@ -160,6 +187,32 @@ BOOL capsLockIsOn = NO;
 
 -(void)resetTimesKeysPressed:(id)sender {
     self.timesKeysPressed = 0;
+    [self stopKeyPolling];
+}
+
+- (void)startKeyPolling {
+    [self stopKeyPolling];
+    [self cancelTapIfKeyIsDown];
+    if (self.timesKeysPressed == 0) return;
+
+    __weak QSModifierKeyEvent *weakSelf = self;
+    keyPollTimer = [NSTimer timerWithTimeInterval:QSModifierKeyPollInterval repeats:YES block:^(NSTimer *timer) {
+        [weakSelf cancelTapIfKeyIsDown];
+    }];
+    // common modes, so the check keeps running while a menu or a drag is tracking
+    [[NSRunLoop mainRunLoop] addTimer:keyPollTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopKeyPolling {
+    [keyPollTimer invalidate];
+    keyPollTimer = nil;
+}
+
+// Resetting the tap count is what stops the pending tap from activating (and stops the polling)
+- (void)cancelTapIfKeyIsDown {
+    if (QSAnyNonModifierKeyIsDown()) {
+        [self resetTimesKeysPressed:nil];
+    }
 }
 
 + (void)resetModifierState

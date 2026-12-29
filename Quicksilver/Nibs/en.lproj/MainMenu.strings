@@ -385,3 +385,12 @@
 
 /* Class = "NSTextFieldCell"; title = "Accessibility:"; ObjectID = "uaV-yf-Qlx"; */
 "uaV-yf-Qlx.title" = "Accessibility:";
+
+/* Class = "NSButtonCell"; title = "Enable Input Monitoring"; ObjectID = "QIm-Bc-l01"; */
+"QIm-Bc-l01.title" = "Enable Input Monitoring";
+
+/* Class = "NSTextFieldCell"; title = "Input Monitoring is only required if you activate Quicksilver by tapping a modifier key on its own (e.g. Command)."; ObjectID = "QIm-Dc-l01"; */
+"QIm-Dc-l01.title" = "Input Monitoring is only required if you activate Quicksilver by tapping a modifier key on its own (e.g. Command).";
+
+/* Class = "NSTextFieldCell"; title = "Input Monitoring:"; ObjectID = "QIm-Lc-l01"; */
+"QIm-Lc-l01.title" = "Input Monitoring:";
