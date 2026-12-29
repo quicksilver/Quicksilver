@@ -72,6 +72,67 @@
     XCTAssertTrue(UTTypeConformsTo((__bridge CFStringRef)[object fileUTI], (__bridge CFStringRef)@"public.script"), @"The fast logout script should be seen as a script by Quicksilver");
 }
 
+- (void)testCryptexApplicationDetailsAndParent
+{
+    // Cryptex-backed apps keep their real backing path as identity (so they remain
+    // real application bundles rather than symlinks), while displaying their
+    // /Applications location and resolving their parent to /Applications. Issue #3125
+    NSString *backingPath = [@"/Applications/Safari.app" stringByResolvingSymlinksInPath];
+    if ([backingPath isEqualToString:@"/Applications/Safari.app"]) {
+        XCTSkip(@"Safari is not cryptex-backed on this system");
+    }
+    QSFileSystemObjectHandler *handler = [[QSFileSystemObjectHandler alloc] init];
+    QSObject *object = [QSObject fileObjectWithPath:backingPath];
+    XCTAssertEqualObjects([handler detailsOfObject:object], @"/Applications/Safari.app");
+    XCTAssertEqualObjects([[handler parentOfObject:object] singleFilePath], @"/Applications");
+    XCTAssertTrue([object isApplication], @"Cryptex-backed Safari should be seen as an application");
+    XCTAssertFalse([object isAlias], @"Cryptex-backed Safari should not be seen as an alias");
+    XCTAssertEqualObjects([object fileUTI], @"com.apple.application-bundle");
+
+    // The /Applications symlink to the cryptex should also show /Applications/Safari.app
+    object = [QSObject fileObjectWithPath:@"/Applications/Safari.app"];
+    XCTAssertEqualObjects([handler detailsOfObject:object], @"/Applications/Safari.app");
+}
+
+- (void)testSystemApplicationDetailsAndParent
+{
+    // Apps in /System/Applications are shown by the Finder in /Applications,
+    // so that's what details should show. Issue #3125
+    NSString *terminalPath = @"/System/Applications/Utilities/Terminal.app";
+    if (![[NSFileManager defaultManager] fileExistsAtPath:terminalPath]) {
+        XCTSkip(@"Terminal.app is not in /System/Applications on this system");
+    }
+    QSFileSystemObjectHandler *handler = [[QSFileSystemObjectHandler alloc] init];
+    QSObject *object = [QSObject fileObjectWithPath:terminalPath];
+    XCTAssertEqualObjects([handler detailsOfObject:object], @"/Applications/Utilities/Terminal.app");
+    XCTAssertEqualObjects([[handler parentOfObject:object] singleFilePath], @"/System/Applications/Utilities");
+
+    // ...but paths inside their bundles are not remapped
+    NSString *interiorPath = [terminalPath stringByAppendingPathComponent:@"Contents/Info.plist"];
+    object = [QSObject fileObjectWithPath:interiorPath];
+    XCTAssertEqualObjects([handler detailsOfObject:object], interiorPath);
+}
+
+- (void)testOrdinarySymlinksKeepAliasBehavior
+{
+    NSString *targetPath = @"/System/Applications/Utilities/Terminal.app";
+    if (![[NSFileManager defaultManager] fileExistsAtPath:targetPath]) {
+        XCTSkip(@"Terminal.app is not in /System/Applications on this system");
+    }
+    NSString *linkPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qs_test_terminal_link.app"];
+    [[NSFileManager defaultManager] removeItemAtPath:linkPath error:nil];
+    NSError *error = nil;
+    XCTAssertTrue([[NSFileManager defaultManager] createSymbolicLinkAtPath:linkPath withDestinationPath:targetPath error:&error], @"%@", error);
+
+    QSObject *object = [QSObject fileObjectWithPath:linkPath];
+    XCTAssertTrue([object isAlias], @"A user-made symlink should still be seen as an alias");
+    XCTAssertFalse([object isApplication]);
+    QSFileSystemObjectHandler *handler = [[QSFileSystemObjectHandler alloc] init];
+    XCTAssertEqualObjects([handler detailsOfObject:object], @"/Applications/Utilities/Terminal.app");
+
+    [[NSFileManager defaultManager] removeItemAtPath:linkPath error:nil];
+}
+
 - (void)testFileObject
 {
     NSString *path;

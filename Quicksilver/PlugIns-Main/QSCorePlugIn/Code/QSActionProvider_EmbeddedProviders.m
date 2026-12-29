@@ -872,14 +872,12 @@
 
 - (QSObject *)getFilePaths:(QSObject *)dObject withTilde:(BOOL)withTilde
 {
-    // get an array of paths from files in the first pane
-    NSArray *paths = nil;
-    if (withTilde)
-    {
-        paths = [[dObject arrayForType:QSFilePathType] arrayByPerformingSelector:@selector(stringByAbbreviatingWithTildeInPath)];
-    } else {
-        paths = [dObject arrayForType:QSFilePathType];
-    }
+    // get an array of paths from files in the first pane, mapping cryptex-backed
+    // apps (e.g. Safari) to their user-visible location (#3125)
+    NSArray *paths = [[dObject arrayForType:QSFilePathType] arrayByEnumeratingArrayUsingBlock:^id(NSString *path) {
+        NSString *resolvedPath = [[[NSURL fileURLWithPath:path] URLByResolvingToUserVisiblePath] path];
+        return withTilde ? [resolvedPath stringByAbbreviatingWithTildeInPath] : resolvedPath;
+    }];
     // the name/label should be a one-line string
     QSObject *pathResult = [QSObject objectWithName:[paths componentsJoinedByString:@", "]];
     // use something other than the path to prevent this from clobbering the existing file (if it's in the catalog)
@@ -902,7 +900,10 @@
 }
 
 - (QSObject *)getFileURLs:(QSObject *)dObject {
-	NSString *fileURLs = [[NSURL performSelector:@selector(fileURLWithPath:) onObjectsInArray:[dObject arrayForType:QSFilePathType] returnValues:YES] componentsJoinedByString:@"\n"];
+	NSArray *urls = [[dObject arrayForType:QSFilePathType] arrayByEnumeratingArrayUsingBlock:^id(NSString *path) {
+		return [[NSURL fileURLWithPath:path] URLByResolvingToUserVisiblePath];
+	}];
+	NSString *fileURLs = [urls componentsJoinedByString:@"\n"];
     return [QSObject objectWithType:QSTextType value:fileURLs name:fileURLs];
 }
 - (QSObject *)getFileLocations:(QSObject *)dObject {

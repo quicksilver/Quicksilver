@@ -101,6 +101,88 @@ NSString *QSPasswordForHostUserType(NSString *host, NSString *user, SecProtocolT
 
 @end
 
+/* The system domain's Applications directories in every path form (with
+ * trailing slashes so prefix checks enforce component boundaries and strict
+ * descendants): as reported by NSSearchPathForDirectoriesInDomains, plus their
+ * symlink-resolved forms (e.g. /System/Cryptexes/App -> /System/Volumes/Preboot/Cryptexes/App) */
+static NSArray *QSSystemApplicationsPrefixes(void) {
+    static NSArray *prefixes = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableSet *set = [NSMutableSet set];
+        for (NSString *dir in NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSSystemDomainMask, YES)) {
+            for (NSString *form in @[dir, [dir stringByResolvingSymlinksInPath]]) {
+                [set addObject:[form hasSuffix:@"/"] ? form : [form stringByAppendingString:@"/"]];
+            }
+        }
+        prefixes = [set allObjects];
+    });
+    return prefixes;
+}
+
+static NSString *QSLocalApplicationsDirectory(void) {
+    static NSString *localApps = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        localApps = [NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSLocalDomainMask, YES) firstObject];
+    });
+    return localApps;
+}
+
+/* YES if any directory between root and the last component of relativePath is a bundle */
+static BOOL QSPathHasBundleAncestor(NSString *root, NSString *relativePath) {
+    if (![relativePath containsString:@"/"]) return NO;
+    NSArray *components = [relativePath pathComponents];
+    NSString *ancestor = root;
+    for (NSUInteger i = 0; i + 1 < [components count]; i++) {
+        ancestor = [ancestor stringByAppendingPathComponent:components[i]];
+        NSNumber *isPackage = nil;
+        [[NSURL fileURLWithPath:ancestor] getResourceValue:&isPackage forKey:NSURLIsPackageKey error:NULL];
+        if ([isPackage boolValue]) return YES;
+    }
+    return NO;
+}
+
+@implementation NSURL (QSCanonicalPath)
+
+- (NSURL *)URLByMappingSystemApplicationsToLocalDomain {
+    if (![self isFileURL]) return self;
+
+    NSString *path = [self path];
+    for (NSString *prefix in QSSystemApplicationsPrefixes()) {
+        if (![path hasPrefix:prefix]) continue;
+
+        NSString *relativePath = [path substringFromIndex:[prefix length]];
+        if (![relativePath length]) continue;
+
+        // Finder only merges the folder hierarchy; paths inside a bundle are not remapped
+        if (QSPathHasBundleAncestor(prefix, relativePath)) return self;
+
+        NSString *localApps = QSLocalApplicationsDirectory();
+        if (!localApps) return self;
+        return [NSURL fileURLWithPath:[localApps stringByAppendingPathComponent:relativePath]];
+    }
+    return self;
+}
+
+- (NSURL *)URLByResolvingToUserVisiblePath {
+    NSURL *mappedURL = [self URLByMappingSystemApplicationsToLocalDomain];
+    if (mappedURL == self) return self; // not under a system Applications directory
+
+    // Only adopt the mapped path if it exists and refers to the same file
+    // (following symlinks, since the user-visible path may be a symlink to the
+    // backing location, like /Applications/Safari.app)
+    id mappedIdentifier = nil;
+    [[mappedURL URLByResolvingSymlinksInPath] getResourceValue:&mappedIdentifier forKey:NSURLFileResourceIdentifierKey error:NULL];
+    if (!mappedIdentifier) return self;
+
+    id selfIdentifier = nil;
+    [[self URLByResolvingSymlinksInPath] getResourceValue:&selfIdentifier forKey:NSURLFileResourceIdentifierKey error:NULL];
+    return [selfIdentifier isEqual:mappedIdentifier] ? mappedURL : self;
+}
+
+@end
+
 @implementation NSURL (QSBookmarkHelpers)
 + (instancetype)URLByResolvingBookmarkAtURL:(NSURL *)bookmarkURL options:(NSURLBookmarkResolutionOptions)options bookmarkDataIsStale:(BOOL *)isStale error:(NSError **)error {
 
